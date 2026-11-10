@@ -4,7 +4,9 @@ license="MIT"
 
 [[mods]]
 modId="ftyupater"
-version="1.0.0"
+# 由 build.gradle 的 processResources expand 从 gradle.properties 的 mod_version 填入，
+# 不要在这里写死——写死会出现「jar 叫 2.0.0、模组列表显示 1.0.0」的不一致。
+version="${mod_version}"
 displayName="FTYUpater"
 authors="fty"
 description='''Simple Modpack Sync - a dedicated sync folder served over HTTP with hash verification and full mirror client sync.'''

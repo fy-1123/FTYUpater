@@ -56,6 +56,7 @@ public final class ServerSyncRuntime {
         try {
             Path gameDir = FMLPaths.GAMEDIR.get();
             Path clientpackDir = gameDir.resolve(ModConfig.SERVER.clientpackFolder.get());
+            warnIfClientpackLooksWrong(clientpackDir);
             Blacklist blacklist = Blacklist.of(blacklistPatterns());
             ContentScanner scanner = new ContentScanner(gameDir, clientpackDir, blacklist,
                     ownJarNames(gameDir));
@@ -162,6 +163,30 @@ public final class ServerSyncRuntime {
             bind = "127.0.0.1";
         }
         return "http://" + bind + ":" + current.port() + "/api/v1";
+    }
+
+    /**
+     * clientpackFolder 的语义是「这个目录本身不出现在客户端路径里」——它的内容直接映射到游戏根目录。
+     * 所以把目录命名成 {@code .../mods} 或 {@code .../config} 是最容易犯的错：里面的文件会落到
+     * 客户端游戏根目录，而不是 {@code mods/} 下。这里在启动时提醒一句，比让玩家自己去猜快得多。
+     */
+    private static void warnIfClientpackLooksWrong(Path clientpackDir) {
+        Path name = clientpackDir.getFileName();
+        if (name == null) {
+            return;
+        }
+        String last = name.toString().toLowerCase(java.util.Locale.ROOT);
+        if (!last.equals("mods") && !last.equals("config") && !last.equals("resourcepacks")
+                && !last.equals("shaderpacks")) {
+            return;
+        }
+        FTYUpater.LOGGER.warn(
+                "FTYUpater clientpackFolder = \"{}\" 看起来有问题：这个目录的内容会直接映射到客户端"
+                        + "游戏根目录，目录名本身不会成为路径的一部分。"
+                        + "\n  照现在的配置，{}/x.jar 发布出去是 \"x.jar\"，客户端会把它丢在游戏根目录。"
+                        + "\n  想让文件进客户端 mods/，应改成 clientpackFolder = \"clientpack\"，"
+                        + "再把文件放在 clientpack/mods/ 下。",
+                ModConfig.SERVER.clientpackFolder.get(), name);
     }
 
     private static List<String> blacklistPatterns() {

@@ -59,10 +59,14 @@ public final class ModConfig {
                             + "留空则按 httpPort 与客户端连进来的地址自动推导。")
                     .define("publicSyncUrl", "");
             clientpackFolder = b.comment(
-                    "存放「仅客户端文件」的目录，按游戏目录结构摆放：\n"
-                            + "mods/、config/、resourcepacks/、shaderpacks/……路径按服务器根目录解析。\n"
-                            + "这里找到的文件一律按「可选」发布，玩家可以逐个不要。\n"
-                            + "mods/ 下与服务器 mods 目录同名的文件，一律以服务器目录为准。")
+                    "存放「仅客户端文件」的目录。**这个目录本身不出现在客户端路径里**——\n"
+                            + "它的内容直接映射到游戏根目录。例如默认值 clientpack 时：\n"
+                            + "  clientpack/mods/x.jar      → 客户端 mods/x.jar\n"
+                            + "  clientpack/config/a.toml   → 客户端 config/a.toml\n"
+                            + "所以不要在目录名里写 mods/config——写 clientpackFolder = \"ftyupater/mods\"\n"
+                            + "会让里面的文件全部落到客户端游戏根目录，而不是 mods/。\n"
+                            + "这里找到的文件一律按「可选」发布，玩家可以逐个不要；\n"
+                            + "与服务器 mods 目录同路径的文件，一律以服务器目录为准。")
                     .define("clientpackFolder", "clientpack");
             retainGenerations = b.comment(
                     "保留多少代已发布内容用于一键回退（1-20）。")

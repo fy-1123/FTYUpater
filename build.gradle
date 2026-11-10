@@ -137,9 +137,19 @@ test {
     }
 }
 
+// mods.toml 里的 version="${mod_version}" 靠 expand 展开；mods.toml 还带 ${file.jarVersion} 之类的
+// Forge 占位符，expand 会把它们一起当 Groovy 模板求值而炸掉，所以只对 mods.toml 单独做 replace。
 tasks.named('processResources').configure {
     // expand 默认按平台编码（Windows 为 GBK）读写，会损坏 UTF-8 中文；显式指定 UTF-8。
     filteringCharset = 'UTF-8'
+
+    // 版本号单一来源：gradle.properties 的 mod_version。
+    // 之前 mods.toml 写死 version="1.0.0"，导致 jar 叫 FTYUpater-2.0.0.jar 而模组列表显示 1.0.0，
+    // /api/v1/health 也回报 1.0.0。这里做纯文本替换，避开 expand 与 Forge 占位符的冲突。
+    def modVersion = project.property('mod_version')
+    filesMatching('META-INF/mods.toml') {
+        filter { line -> line.replace('${mod_version}', modVersion) }
+    }
 }
 
 jar {
