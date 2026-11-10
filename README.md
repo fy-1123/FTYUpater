@@ -3,7 +3,7 @@
 Minecraft **Forge 1.20.1** 服务器模组包同步模组：服务器把自己的模组发布成清单，玩家进服前自动检查、一键同步，保证「服务器要什么，客户端就有什么」。
 
 - 模组加载器：Forge 1.20.1（47.x）
-- 当前版本：v1.0.0 旧实现；**v2 重构进行中**（方案与计划见 [docs/plan.md](docs/plan.md)）
+- 当前版本：**v2.0.0**（M1–M6 全部实现，251 个单测；GUI 点击流程待真机验收）
 - 许可证：MIT
 
 ## 为什么做这个
@@ -26,7 +26,7 @@ v2 的目标是把「服务器发内容 → 玩家同步 → 进服」这条链�
 - **镜像一致**：服务器没有的多余文件自动清理，进回收站可恢复。
 - **无需额外启动器 / 代理**：纯 Forge 模组，服务端内嵌 HTTP，客户端内置下载与校验。
 
-## 服务器管理员：怎么用（v2 目标形态）
+## 服务器管理员：怎么用
 
 1. 把要同步的模组放进服务器 `mods/`（FTYUpater 不会发布它自己）。
 2. 客户端专属内容放进服务器根目录 `clientpack/`，目录结构照游戏目录来：
@@ -34,10 +34,14 @@ v2 的目标是把「服务器发内容 → 玩家同步 → 进服」这条链�
    - `clientpack/mods/仅客户端模组.jar`
    - `clientpack/resourcepacks/xxx.zip`
    - `clientpack/shaderpacks/xxx.zip`
-3. 编辑 `config/ftyupater-server.toml`：`httpPort`（默认 8081）、`publicSyncUrl`（公网地址，NAT 后必填）。
-4. 启动服务器，用浏览器访问 `http://服务器地址:8081/api/v1/pack` 验证清单可访问。
+3. 编辑 `config/ftyupater-server.toml`：
+   - `httpPort` — 同步服务端口，默认 8081。**被占用就改这里**（日志会告诉你哪个端口占了）。
+   - `publicSyncUrl` — 下发给玩家的地址。公网/NAT 后**必填**，例如 `http://mc.example.com:21001`；局域网留空会自动探测。
+   - `advertiseSyncSource` — 是否告诉进服玩家同步源，默认 true。
+4. 启动服务器。日志出现 `FTYUpater v2 同步服务端已启动: http://…` 即成功。
+5. 验证：浏览器打开 `http://服务器地址:端口/api/v1/pack`，能拿到 JSON 清单就通了。
 
-> 目标形态，随 v2 里程碑落地；旧版用法见 [HANDOVER.md](HANDOVER.md)。
+> 改配置需要**重启服务器**（没有热重载）。`clientpack/` 里的文件一律按「可选」发布，玩家可以逐个关掉；服务器 `mods/` 里的按「必需」发布，缺了不能进服。
 
 ## 玩家：怎么用
 
