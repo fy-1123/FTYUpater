@@ -131,7 +131,7 @@ retainGenerations = 2   # 默认 2，范围 1–20
 .\gradlew.bat build --offline
 ```
 
-产物：`build/libs/FTYUpater-2.0.0.jar`（237,087 字节，约 1 分钟，2026-11-10 验证通过）。
+产物：`build/libs/FTYUpater-2.0.0.jar`（237,868 字节，约 1 分钟，2026-11-10 验证通过）。
 
 日常开发验证顺序（省时间）：
 
