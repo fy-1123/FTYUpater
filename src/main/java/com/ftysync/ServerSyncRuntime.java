@@ -69,9 +69,24 @@ public final class ServerSyncRuntime {
                     ModConfig.SERVER.packId.get(), minecraftVersion(), loaderVersion(), retain);
             FilePackRepository repository = new FilePackRepository(store, generations, journal, retain);
 
-            http = new HttpSyncServer(ModConfig.SERVER.httpPort.get(),
-                    ModConfig.SERVER.bindAddress.get(), repository, modVersion());
-            http.start();
+            int port = ModConfig.SERVER.httpPort.get();
+            String bind = ModConfig.SERVER.bindAddress.get();
+            http = new HttpSyncServer(port, bind, repository, modVersion());
+            try {
+                http.start();
+            } catch (java.net.BindException e) {
+                // 端口占用是最常见的启动失败原因，必须说清是哪个端口、怎么查、怎么改，
+                // 否则只剩一行 BindException 栈，服主无从下手。
+                FTYUpater.LOGGER.error(
+                        "FTYUpater 同步服务无法监听 {}:{} —— 端口已被占用。"
+                                + "\n  · 查占用者：netstat -ano | findstr :{}"
+                                + "\n  · 换端口：config/ftyupater-server.toml 里的 server.httpPort"
+                                + "\n  · 或关掉同步：server.enabled = false"
+                                + "\n  游戏本身不受影响，只是客户端拉不到清单。",
+                        bind, port, port);
+                stop();
+                return;
+            }
             running = true;
             FTYUpater.LOGGER.info("FTYUpater v2 同步服务端已启动: {}（状态目录 {}）", httpUrl(), storeDir);
             if (ModConfig.SERVER.advertiseSyncSource.get()) {

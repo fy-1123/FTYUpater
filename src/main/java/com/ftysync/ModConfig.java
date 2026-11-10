@@ -34,7 +34,6 @@ public final class ModConfig {
         public final ForgeConfigSpec.BooleanValue enabled;
         public final ForgeConfigSpec.ConfigValue<Integer> httpPort;
         public final ForgeConfigSpec.ConfigValue<String> bindAddress;
-        public final ForgeConfigSpec.ConfigValue<String> syncFolder;
         public final ForgeConfigSpec.BooleanValue advertiseSyncSource;
         public final ForgeConfigSpec.ConfigValue<String> publicSyncUrl;
         public final ForgeConfigSpec.ConfigValue<String> clientpackFolder;
@@ -51,10 +50,6 @@ public final class ModConfig {
                     .defineInRange("httpPort", 8081, 1, 65535);
             bindAddress = b.comment("监听地址。填 0.0.0.0 表示所有网卡（局域网可访问）。")
                     .define("bindAddress", "0.0.0.0");
-            syncFolder = b.comment(
-                    "存放「完整客户端清单」的专用目录。相对路径按服务器根目录解析。\n"
-                            + "只给客户端用的性能模组可以放这里，即使服务端自己加载不了。")
-                    .define("syncFolder", "ftyupdater");
             advertiseSyncSource = b.comment(
                     "进服时是否告诉客户端本服的同步源地址（用于自动检查、以及填写客户端空着的 syncUrl）。\n"
                             + "关掉就保持沉默。")

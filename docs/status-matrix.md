@@ -57,7 +57,7 @@ v1 的 11 项功能（`/manifest` 平铺清单、`SyncManager` 文件名启发�
 | 单元测试（仅 helper） | `.\gradlew.bat test --offline --tests "com.ftysync.helper.*"` | `build/test-results/test` | 改 ApplyHelper / PendingApplier / MiniJson 后 | **2026-11-08 SUCCESS**：36 项全过（MiniJson 17 + PendingApplier 19） | ~2m |
 | 单元测试（回退与回收站） | `.\gradlew.bat test --offline --tests "com.ftysync.client.Rollback*" --tests "com.ftysync.client.TrashBrowserTest" --tests "com.ftysync.client.V1MigrationTest"` | `build/test-results/test` | 改 M5/M6 逻辑后 | **2026-11-08 SUCCESS**：RollbackPlanner 13 + RollbackService 9 + RollbackDetect 11 + TrashBrowser 13 + V1Migration 10 = 56 项全过 | ~2m30s |
 | 真实服务器集成（手工） | 先 `runServer`，再 `.\gradlew.bat test --offline --tests "com.ftysync.client.LiveSyncIT"` | 临时目录，无仓库污染 | 改下载/应用/备份/回收站/HTTP 后 | 2026-10-22 PASSED（真实下载 6 文件、清理多余 jar、备份旧文件、state/log、二次比对一致） | ~2m30s |
-| 打包 | `.\gradlew.bat build --offline` | `build/libs/FTYUpater-2.0.0.jar`（reobf） | 交付/发布/需要最终 jar 时 | **2026-11-08 19:07 SUCCESS（1m58s）**；`addMixinsToJar` + `jar` + `reobfJar` 均执行，`jarJar`/`reobfJarJar` SKIPPED；jar **236,915 字节**，已含 M5/M6 全部新类（`helper/*`、`RollbackScreen`、`TrashScreen`、`TrashBrowser`、`RollbackPlanner/Service/Detect`、`V1Migration`、`PendingNotice`、`ClientStartup`） | ~2m（首次含 downloadMcpConfig 时更久） |
+| 打包 | `.\gradlew.bat build --offline` | `build/libs/FTYUpater-2.0.0.jar`（reobf） | 交付/发布/需要最终 jar 时 | **2026-11-10 21:03 SUCCESS（59s）**；`addMixinsToJar` + `jar` + `reobfJar` 均执行，`jarJar`/`reobfJarJar` SKIPPED；jar **237,087 字节**，已含 M5/M6 全部新类（`helper/*`、`RollbackScreen`、`TrashScreen`、`TrashBrowser`、`RollbackPlanner/Service/Detect`、`V1Migration`、`PendingNotice`、`ClientStartup`） | ~1m（首次含 downloadMcpConfig 时更久） |
 | 客户端运行 | `.\gradlew.bat runClient --offline --args="--quickPlayMultiplayer <host:port>"` | 启动游戏（`run/`） | 改 mixin/UI/客户端网络/进服流程后 | **暂停使用**：用户 2026-11-07 明确要求不上真机测试；界面外观因此仍是「未验证」 | 3~4 分钟（起服约 2.5 分钟） |
 | 服务端运行 | `.\gradlew.bat runServer --offline` | 启动服务器（`run/`，需 EULA；v2 HTTP :8081） | 改服务端发布/HTTP/广告后 | **暂停使用**：同上；服务端行为改由进程内 `HttpSyncServer` 测试覆盖 | 2~3 分钟 |
 | 数据生成 | `.\gradlew.bat runData` | `src/generated/resources` | 改数据生成时（当前项目未用） | 未跑 | 待测 |
@@ -72,7 +72,7 @@ v1 的 11 项功能（`/manifest` 平铺清单、`SyncManager` 文件名启发�
 
 | 产物 | 路径 | 生成方式 | 状态 | 生成时间 |
 | --- | --- | --- | --- | --- |
-| v2 发布 jar | `build/libs/FTYUpater-2.0.0.jar`（236,915 字节） | `build`（reobfJar） | ✅ **当前交付产物**（含 `ftyupater.mixins.json`、`ftyupater.refmap.json`、`CheckLayout`、`JoinCheckScreen`、`helper/*`、`RollbackScreen`、`TrashScreen`） | 2026-11-08 19:07 |
+| v2 发布 jar | `build/libs/FTYUpater-2.0.0.jar`（237,087 字节） | `build`（reobfJar） | ✅ **当前交付产物**（含 `ftyupater.mixins.json`、`ftyupater.refmap.json`、`CheckLayout`、`JoinCheckScreen`、`helper/*`、`RollbackScreen`、`TrashScreen`） | 2026-11-10 21:03 |
 | v1 旧 jar | `.trash-v1-20261106/FTYUpater-1.0.0.jar` | 旧 `build` | 🗑️ 已移出 `build/libs/`（可恢复） | 2026-09-13 |
 | 开发 classes | `build/classes/java/main` | `compileJava` | ✅ | 2026-11-08 17:51 |
 | Mixin refmap | `build/resources/main/ftyupater.refmap.json` | 注解处理器 | ✅（v2） | 随 build 生成 |
@@ -116,6 +116,7 @@ v1 的 11 项功能（`/manifest` 平铺清单、`SyncManager` 文件名启发�
 | 界面布局抽成 CheckLayout | 2026-11-07 | ✅ 逻辑 / ⚠️ 点击流程 | 纵向坐标全部移入 `client/gui/CheckLayout.java`（纯整数、零 MC 依赖）；新增 `CheckLayoutTest` 5 项，160~3840 宽 × 40~2160 高逐尺寸断言文字/列表/按钮三者不重叠；`build` 重新打包 147,746 字节，jar 内已含 `CheckLayout.class`（旧 jar 是 22:46 的陈旧产物，已覆盖）；**进服→一键同步→重启→进服 点击流程仍未验证**（用户要求不上真机） |
 | M5 版本管理与回退 + ApplyHelper | 2026-11-08 | ✅ 逻辑 / ⚠️ 点击流程 | 新增 10 个类：`helper/{ApplyHelper,PendingApplier,HelperResult,MiniJson}`、`client/{HelperLauncher,PendingNotice,ClientStartup,RollbackPlanner,RollbackService,RollbackDetect,ServerGeneration}`、`gui/RollbackScreen`；改 `LocalState`（`previousGeneration` + `advanceGeneration`）、`SyncEngine`、`PackClient`（带 generation 重载 + `fetchGenerations`）、`FTYUpater`（DistExecutor 挂客户端启动检查）、`JoinCheckScreen`（回退检测 + 【版本回退】入口）。新增单测 **63 项**（MiniJson 17 / PendingApplier 19 / PendingNotice 11 / RollbackPlanner 13 / RollbackService 9 / RollbackDetect 11 —— 注：前两类的 36 项在 helper 包）。**所有点击流程未在真机验证** |
 | M6 打磨与交付 | 2026-11-08 | ✅ 逻辑 / ⚠️ 点击流程 | `TrashBrowser`（回收站读取/非破坏性还原/清空目录）+ `gui/TrashScreen`（界面，入口在回退界面）+ `V1Migration`（v1 三件文本配置迁移，改名留证）+ `ClientStartup.migrateFromV1` 接线；新增 `docs/testing.md`（14 节 E2E 手工清单，全部未执行并如实标注）；单测 **23 项**（TrashBrowser 13 / V1Migration 10）。全量 `test` **251 个方法 / 250 通过 / 1 skip / 31 个 XML**；`build` 236,915 字节 |
+| 端口占用提示 + 死键清理 | 2026-11-10 | ✅ | `ServerSyncRuntime.start()` 单独 catch `java.net.BindException`，日志写明「哪个地址:哪个端口被占用 + `netstat -ano \| findstr :<port>` 查占用者 + 改 `server.httpPort` + 或 `server.enabled=false`」，然后 `stop()` 干净退出（此前只吞成一句「启动失败」）；删除 `ModConfig.Server.syncFolder` 死键——声明后全项目零读取（扫描器只认 `mods/` 与 `clientpackFolder`），属 `clientpackFolder` 之前的残留设计。`test` **251 / 250 过 / 1 skip / 31 XML**（1m5s）；`build` **237,087 字节**（59s） |
 
 ## G. 同步场景覆盖表（「什么情况下可用 / 不可用」）
 

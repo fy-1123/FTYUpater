@@ -1,6 +1,6 @@
 # HANDOVER.md — 交接快照
 
-> 更新时间：2026-11-08（M5 + M6 完成：版本回退 / ApplyHelper / 回收站还原 / v1 迁移 / E2E 清单；测试 251 项、jar 236,915 字节）
+> 更新时间：2026-11-10（修端口占用提示 + 删 `syncFolder` 死键；M5 + M6 已于 2026-11-08 完成：版本回退 / ApplyHelper / 回收站还原 / v1 迁移 / E2E 清单；测试 251 项、jar 237,087 字节）
 > 更新人：AI 协作者
 > 读者：下一位接手本项目的人 / AI。开工前请先读 `agent.md` 第 2 节。
 
@@ -12,7 +12,7 @@
 
 - 测试：`.\gradlew.bat test --offline` → **251 个测试方法 / 250 PASSED / 0 FAILED / 1 SKIPPED**（skip 的是 `LiveSyncIT`，需要 dev 服务器在跑）。数字以 `build/test-results/test/*.xml` 求和为准（2026-11-08 实测：31 个 XML，`tests 251, failures 0, skipped 1`）。
 - 编译：`compileJava --offline` → SUCCESS（2m42s，仅 3 条 `ModLoadingContext.get()` removal 警告）。
-- 打包：`build --offline` → SUCCESS（1m58s，`addMixinsToJar` + `jar` + `reobfJar` 均执行），产物 **`build/libs/FTYUpater-2.0.0.jar`**（236,915 字节，含 `ftyupater.mixins.json` + `ftyupater.refmap.json` + `helper/*` + `RollbackScreen` + `TrashScreen` + 全部 M5/M6 新类）。v1 旧 jar 已移入 `.trash-v1-20261106/`。
+- 打包：`build --offline` → SUCCESS（59s，`addMixinsToJar` + `jar` + `reobfJar` 均执行），产物 **`build/libs/FTYUpater-2.0.0.jar`**（237,087 字节，含 `ftyupater.mixins.json` + `ftyupater.refmap.json` + `helper/*` + `RollbackScreen` + `TrashScreen` + 全部 M5/M6 新类）。v1 旧 jar 已移入 `.trash-v1-20261106/`。
 - **主菜单按钮已移除**：`client/ClientEvents.java`（唯一出处）已删除，`ModConfig.CLIENT.autoCheckOnMainMenu` 一并删除。启动游戏不再发任何同步网络请求，同步只发生在进服时。
 - **界面已重写**：`client/gui/JoinCheckScreen.java` 改用原版 `ObjectSelectionList`，全部纵向坐标由 `client/gui/CheckLayout.java` 现算（按钮贴底、列表吃中间），`CheckLayoutTest` 在 160~3840 宽 × 40~2160 高逐像素断言「文字/列表/按钮三者不重叠」；可选模组行自带「我不要 / 恢复」按钮。
 - **GUI 点击验收仍未完成**：布局的「不重叠」已由 `CheckLayoutTest` 在数学层面保证，但「进服 → 点一键同步 → 重启 → 进服」这条完整点击流程还没人跑过。用户 2026-11-07 明确要求不上真机测试，因此这一项保持「未验证」，不谎报。全部 14 节手工验收项见 `docs/testing.md`（每项都是未勾选状态）。
@@ -93,7 +93,9 @@ src/test/java/com/ftysync/
 
 ### 3.3 服务端配置键（`config/ftyupater-server.toml`）
 
-`enabled`、`httpPort=8081`、`bindAddress=0.0.0.0`、`syncFolder=ftyupdater`、`advertiseSyncSource=true`、`publicSyncUrl=""`、`clientpackFolder=clientpack`、`retainGenerations=2`、`rescanIntervalSeconds=10`、`blacklist=[]`、`packId=fty`。**改配置需重启服务器**（没有热重载）。
+`enabled`、`httpPort=8081`、`bindAddress=0.0.0.0`、`advertiseSyncSource=true`、`publicSyncUrl=""`、`clientpackFolder=clientpack`、`retainGenerations=2`、`rescanIntervalSeconds=10`、`blacklist=[]`、`packId=fty`。**改配置需重启服务器**（没有热重载）。
+
+> `syncFolder` 键已于 2026-11-10 删除：它声明后从未被任何代码读取（扫描器只认 `mods/` 与 `clientpackFolder`），属于 `clientpackFolder` 之前的残留设计。旧 toml 里残留这一行不会报错，Forge 会忽略未知键。
 
 客户端配置（`config/ftyupater-client.toml`）2026-11-06 起只有 4 个键：
 `enabled=true`、`syncUrl=""`、`joinCheckEnabled=true`、`autoContinueIfInSync=true`。
@@ -177,7 +179,7 @@ M5/M6 的功能任务已全部完成。若要继续，候选方向：
 - 只改客户端代码：`.\gradlew.bat test --offline --tests "com.ftysync.client.*"`。
 - 各种同步场景：`.\gradlew.bat test --offline --tests "com.ftysync.client.SyncScenarioTest"`（13 项，纯 JVM：进程内 `HttpSyncServer` + 临时游戏目录，不启动游戏）。覆盖表见 `docs/status-matrix.md` §G。
 - 编译检查：`.\gradlew.bat compileJava --offline`（40 秒~2 分 40 秒，取决于是否触发 APT 与 downloadMcpConfig）。
-- 打包：`.\gradlew.bat build --offline`（约 2 分钟；2026-11-08 实测产物 236,915 字节）。
+- 打包：`.\gradlew.bat build --offline`（约 1 分钟；2026-11-10 实测产物 237,087 字节）。
 - **所有 gradle 调用走 `mc_gradle` 工具**（ADR-021）：bash 跑 `.bat` 会挂起，pwsh 直跑会把输出缓冲到进程结束。
 - **用户明确要求不上真机测试**（2026-11-07）：不跑 `runClient` / `runServer` 做 GUI 验收；界面外观目前是「逻辑已验证、外观未验证」。
 - **不要用 PowerShell `Get-Content|Set-Content` 回写源码/文档**（BOM 与 ANSI 都会坏事）。
