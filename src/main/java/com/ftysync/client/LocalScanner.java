@@ -1,6 +1,7 @@
 package com.ftysync.client;
 
 import com.ftysync.core.Hash;
+import com.ftysync.core.HashCache;
 import com.ftysync.core.LocalFile;
 import com.ftysync.core.PackEntry;
 import com.ftysync.core.PackManifest;
@@ -48,6 +49,17 @@ public final class LocalScanner {
      * @throws IOException 读取文件失败
      */
     public static ScanResult scan(Path gameDir, PackManifest manifest) throws IOException {
+        return scan(gameDir, manifest, null);
+    }
+
+    /**
+     * 带哈希缓存的扫描。
+     *
+     * @param hashCache mtime+size 缓存；传 null 则每次全量重算。
+     *                  整合包上千文件时务必传，否则每次进服检查都要重读全部内容。
+     */
+    public static ScanResult scan(Path gameDir, PackManifest manifest, HashCache hashCache)
+            throws IOException {
         Map<String, LocalFile> present = new LinkedHashMap<>();
         Set<String> manualDisabled = new LinkedHashSet<>();
 
@@ -60,7 +72,7 @@ public final class LocalScanner {
             }
             Path file = PathGuard.resolve(gameDir, path);
             if (Files.isRegularFile(file)) {
-                present.put(path, new LocalFile(path, Hash.sha256(file), Files.size(file)));
+                present.put(path, localFile(path, file, hashCache));
             }
         }
 
@@ -78,10 +90,16 @@ public final class LocalScanner {
                 if (present.containsKey(relative)) {
                     continue;
                 }
-                present.put(relative, new LocalFile(relative, Hash.sha256(jar), Files.size(jar)));
+                present.put(relative, localFile(relative, jar, hashCache));
             }
         }
 
         return new ScanResult(present, manualDisabled);
+    }
+
+    /** 有缓存走缓存，没缓存就直接算。 */
+    private static LocalFile localFile(String path, Path file, HashCache hashCache) throws IOException {
+        String sha = hashCache == null ? Hash.sha256(file) : hashCache.sha256Of(file, path);
+        return new LocalFile(path, sha, Files.size(file));
     }
 }

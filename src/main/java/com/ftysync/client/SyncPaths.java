@@ -43,4 +43,14 @@ public final class SyncPaths {
     public Path logFile() {
         return root().resolve("logs").resolve("sync.log");
     }
+
+    /**
+     * 客户端哈希缓存（mtime + size → sha256）。
+     *
+     * <p>整合包上万文件时，不缓存的话每次进服检查都要重读全部内容；实测 1.9 GB / 25k
+     * 文件全量哈希要几十秒，玩家会以为客户端卡死了。</p>
+     */
+    public Path hashCacheFile() {
+        return root().resolve("hash-cache.json");
+    }
 }

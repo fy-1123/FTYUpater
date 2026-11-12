@@ -1,7 +1,7 @@
 package com.ftysync.server;
 
 import com.ftysync.core.Blacklist;
-import com.ftysync.core.Hash;
+import com.ftysync.core.HashCache;
 import com.ftysync.core.PackEntry;
 
 import java.io.IOException;
@@ -39,16 +39,28 @@ public final class ContentScanner {
     private final Path clientpackDir;
     private final Blacklist blacklist;
     private final Set<String> excludedFileNames;
+    /** 可为 null：不传就不缓存，每次全量重算（测试与小目录够用）。 */
+    private final HashCache hashCache;
 
     public ContentScanner(Path gameDir, Blacklist blacklist, Collection<String> excludedFileNames) {
-        this(gameDir, gameDir.resolve(CLIENTPACK_DIR), blacklist, excludedFileNames);
+        this(gameDir, gameDir.resolve(CLIENTPACK_DIR), blacklist, excludedFileNames, null);
     }
 
     public ContentScanner(Path gameDir, Path clientpackDir, Blacklist blacklist,
                           Collection<String> excludedFileNames) {
+        this(gameDir, clientpackDir, blacklist, excludedFileNames, null);
+    }
+
+    /**
+     * @param hashCache mtime+size 缓存；传 null 则每次全量重算。
+     *                  大目录（上千文件）务必传，否则每个重扫周期都要重读全部内容。
+     */
+    public ContentScanner(Path gameDir, Path clientpackDir, Blacklist blacklist,
+                          Collection<String> excludedFileNames, HashCache hashCache) {
         this.gameDir = Objects.requireNonNull(gameDir, "gameDir");
         this.clientpackDir = clientpackDir == null ? gameDir.resolve(CLIENTPACK_DIR) : clientpackDir;
         this.blacklist = blacklist == null ? Blacklist.empty() : blacklist;
+        this.hashCache = hashCache;
         Set<String> names = new HashSet<>();
         if (excludedFileNames != null) {
             for (String name : excludedFileNames) {
@@ -75,6 +87,10 @@ public final class ContentScanner {
         scanClientpack(files);
         List<ScannedFile> result = new ArrayList<>(files.values());
         result.sort(Comparator.comparing(ScannedFile::path));
+        if (hashCache != null) {
+            // 顺手清掉已删除文件的缓存条目，避免缓存文件无限增长
+            hashCache.retainOnly(files.keySet());
+        }
         return List.copyOf(result);
     }
 
@@ -129,9 +145,10 @@ public final class ContentScanner {
         }
     }
 
-    private static ScannedFile scanned(String path, Path source, PackEntry.Origin origin, PackEntry.Role role)
+    private ScannedFile scanned(String path, Path source, PackEntry.Origin origin, PackEntry.Role role)
             throws IOException {
-        return new ScannedFile(path, source, Hash.sha256(source), Files.size(source), origin, role);
+        String sha = hashCache == null ? com.ftysync.core.Hash.sha256(source) : hashCache.sha256Of(source, path);
+        return new ScannedFile(path, source, sha, Files.size(source), origin, role);
     }
 
     /** 任何一段以 '.' 开头的路径都视为隐藏文件，不发布。 */

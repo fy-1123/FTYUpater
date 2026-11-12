@@ -10,6 +10,7 @@ import com.ftysync.client.SyncEngine;
 import com.ftysync.client.SyncPaths;
 import com.ftysync.core.DiffEngine;
 import com.ftysync.core.DiffResult;
+import com.ftysync.core.HashCache;
 import com.ftysync.core.LocalState;
 import com.ftysync.core.PackManifest;
 import com.ftysync.core.StateStore;
@@ -154,7 +155,13 @@ public final class RollbackScreen extends Screen {
             SyncPaths paths = new SyncPaths(gameDir);
             StateStore store = new StateStore(paths.stateFile());
             LocalState state = store.load();
-            LocalScanner.ScanResult scan = LocalScanner.scan(gameDir, manifest);
+            HashCache cache = new HashCache(paths.hashCacheFile());
+            LocalScanner.ScanResult scan = LocalScanner.scan(gameDir, manifest, cache);
+            try {
+                cache.save();
+            } catch (RuntimeException ignored) {
+                // 缓存写不进去不影响回退结果
+            }
             DiffResult diff = DiffEngine.diff(manifest, scan.present(), scan.manualDisabled(),
                     state.optOut(), state.ignored(), Set.of(), Map.of());
             SyncEngine engine = new SyncEngine(url, gameDir, store);

@@ -43,6 +43,7 @@ public final class ServerSyncRuntime {
     private static PackPublisher publisher;
     private static Path storeDir;
     private static volatile boolean running;
+    private static com.ftysync.core.HashCache hashCache;
 
     private ServerSyncRuntime() {
     }
@@ -58,10 +59,13 @@ public final class ServerSyncRuntime {
             Path clientpackDir = gameDir.resolve(ModConfig.SERVER.clientpackFolder.get());
             warnIfClientpackLooksWrong(clientpackDir);
             Blacklist blacklist = Blacklist.of(blacklistPatterns());
-            ContentScanner scanner = new ContentScanner(gameDir, clientpackDir, blacklist,
-                    ownJarNames(gameDir));
-
             storeDir = gameDir.resolve(STORE_SUBDIR);
+            // 哈希缓存：整合包上万文件时，不缓存就要每 rescanIntervalSeconds 重读全部内容。
+            // 大包（实测 1.9 GB / 25k 文件）一轮全量哈希要几十秒，永远追不上扫描间隔。
+            hashCache = new com.ftysync.core.HashCache(storeDir.resolve("hash-cache.json"));
+            ContentScanner scanner = new ContentScanner(gameDir, clientpackDir, blacklist,
+                    ownJarNames(gameDir), hashCache);
+
             ContentStore store = new ContentStore(storeDir);
             GenerationStore generations = new GenerationStore(storeDir);
             GenerationJournal journal = new GenerationJournal(storeDir.resolve("journal.jsonl"));
@@ -73,6 +77,7 @@ public final class ServerSyncRuntime {
             int port = ModConfig.SERVER.httpPort.get();
             String bind = ModConfig.SERVER.bindAddress.get();
             http = new HttpSyncServer(port, bind, repository, modVersion());
+            registerModArtifact(store);
             try {
                 http.start();
             } catch (java.net.BindException e) {
@@ -129,8 +134,61 @@ public final class ServerSyncRuntime {
                 FTYUpater.LOGGER.info("FTYUpater 已发布新代际 {}（{} 个文件）",
                         result.manifest().generation(), result.manifest().size());
             }
+            saveHashCache();
         } catch (IOException | RuntimeException e) {
             FTYUpater.LOGGER.warn("FTYUpater 扫描/发布失败，将在下个周期重试: {}", e.toString());
+        }
+    }
+
+    /**
+     * 把「同步模组自身」的 jar 放进对象存储并登记到 HTTP 层，供 {@code /api/v1/mod} 提供下载。
+     *
+     * <p>这是自举通道：客户端模组版本与服务器不一致时，先用这条固定接口把新模组取回去，
+     * 重启换成新版之后，才用新版自己的协议做真正的文件同步。旧客户端可能读不懂新清单，
+     * 但它一定读得懂这条最简接口——所以这条接口的字段只能加、不能改。</p>
+     *
+     * <p>开发环境（classes 目录）没有 jar，登记不上就如实不提供，不要给客户端一个假地址。</p>
+     */
+    private static void registerModArtifact(com.ftysync.server.ContentStore store) {
+        HttpSyncServer server = http;
+        if (server == null) {
+            return;
+        }
+        try {
+            var source = ServerSyncRuntime.class.getProtectionDomain().getCodeSource();
+            if (source == null) {
+                return;
+            }
+            Path location = Path.of(source.getLocation().toURI());
+            if (!Files.isRegularFile(location)) {
+                return;
+            }
+            String version = modVersion();
+            var artifact = com.ftysync.server.ModArtifact.fromJar(location, version);
+            if (artifact.isEmpty()) {
+                return;
+            }
+            com.ftysync.server.ModArtifact mod = artifact.get();
+            store.put(location, mod.sha256());
+            server.setModArtifact(mod);
+            FTYUpater.LOGGER.info("FTYUpater 已开放自身下载：版本 {}，{} 字节（/api/v1/mod）",
+                    mod.version(), mod.size());
+        } catch (Exception e) {
+            // 登记失败不该拦住同步服务：老客户端继续用老方式，只是无法自举升级
+            FTYUpater.LOGGER.warn("FTYUpater 无法开放自身下载（客户端将无法自动升级模组）: {}", e.toString());
+        }
+    }
+
+    /** 缓存落盘；失败只记警告——缓存丢了顶多下次重算，不该影响同步。 */
+    private static void saveHashCache() {
+        com.ftysync.core.HashCache cache = hashCache;
+        if (cache == null) {
+            return;
+        }
+        try {
+            cache.save();
+        } catch (RuntimeException e) {
+            FTYUpater.LOGGER.warn("FTYUpater 哈希缓存保存失败（不影响同步，下次会重算）: {}", e.toString());
         }
     }
 
@@ -145,6 +203,8 @@ public final class ServerSyncRuntime {
             http.stop();
             http = null;
         }
+        saveHashCache();
+        hashCache = null;
         publisher = null;
     }
 

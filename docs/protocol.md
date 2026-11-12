@@ -19,7 +19,45 @@
 | GET | `/api/v1/pack` | 获取**当前**清单 |
 | GET | `/api/v1/pack?generation=<id>` | 获取指定历史代际清单（仍在保留期时） |
 | GET | `/api/v1/generations` | 保留的代际列表（供回退 UI） |
+| GET | `/api/v1/mod` | **自举**：服务器上同步模组自身的版本与下载地址 |
 | GET | `/api/v1/files/<sha256>` | 下载文件（不可变，可强缓存） |
+
+### 2.0 mod（自举接口）
+
+为什么需要它：清单协议由同步模组自己定义。服务器换了新版、协议也变了的时候，旧客户端
+可能连清单都解析不了——它没法用「未来的协议」去下载「未来的自己」，这就死锁了。所以留
+一条**字段永不变**的最小接口，让旧客户端先把新模组取回去，重启换成新版，再用新协议同步文件。
+
+**顺序：先版本一致，再同步文件。** 版本不一致时同步文件没有意义，两边对「清单长什么样」
+的理解都可能不同。
+
+```json
+{
+  "ok": true,
+  "mod": "ftyupater",
+  "schema": 2,
+  "modVersion": "2.0.1",
+  "available": true,
+  "sha256": "e3b0c44298fc1c149afbf4c8996fb924...",
+  "size": 260299,
+  "download": "/api/v1/files/e3b0c44298fc1c149afbf4c8996fb924..."
+}
+```
+
+服务端没有可下载的 jar 时（开发环境跑 classes 目录）：
+
+```json
+{ "ok": true, "mod": "ftyupater", "schema": 2, "modVersion": "2.0.0",
+  "available": false, "reason": "服务端没有可下载的模组 jar（开发环境运行）" }
+```
+
+**兼容承诺**：这个响应的字段只能**加**，不能改含义、不能删。它得让所有历史版本的客户端
+都读得懂，否则旧客户端没法把自己换成新版，自举就断了。客户端解析时缺字段一律当「不可用」，
+不抛异常。
+
+客户端拿到 `available=true` 后：下载 → 校验 sha256 → 放进 `staging/bootstrap/` → 登记一条
+`REPLACE mods/<自己的 jar 名>` 到 `pending/pending.json` → 提示玩家重启。退出游戏后
+`ApplyHelper` 完成替换，下次启动就是新版，那时才继续同步文件。
 
 ### 2.1 health
 

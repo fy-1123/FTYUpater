@@ -6,6 +6,7 @@ import com.ftysync.client.JoinBypass;
 import com.ftysync.client.JoinDecision;
 import com.ftysync.client.JoinProbe;
 import com.ftysync.client.LocalScanner;
+import com.ftysync.client.ModBootstrap;
 import com.ftysync.client.PackClient;
 import com.ftysync.client.PendingOp;
 import com.ftysync.client.PendingQueue;
@@ -15,6 +16,7 @@ import com.ftysync.client.SyncEngine;
 import com.ftysync.client.SyncPaths;
 import com.ftysync.core.DiffEngine;
 import com.ftysync.core.DiffResult;
+import com.ftysync.core.HashCache;
 import com.ftysync.core.LocalState;
 import com.ftysync.core.PackEntry;
 import com.ftysync.core.PackManifest;
@@ -141,6 +143,66 @@ public final class JoinCheckScreen extends Screen {
         this.sourceUrl = url;
         rememberSource(url);
         final String fetchUrl = url;
+        // 先对版本，再拉清单：两边对「清单长什么样」的理解可能不一样，
+        // 版本不一致时同步文件没有意义（见 ModBootstrap 的类注释）。
+        CompletableFuture
+                .supplyAsync(() -> ModBootstrap.fetch(fetchUrl))
+                .whenComplete((serverMod, error) -> minecraft.execute(
+                        () -> onServerMod(fetchUrl, serverMod, error)));
+    }
+
+    private void onServerMod(String fetchUrl, Optional<ModBootstrap.ServerMod> serverMod, Throwable error) {
+        if (error != null) {
+            LOGGER.warn("FTYUpater 拉取服务器模组信息失败: {}", error.toString());
+        }
+        ModBootstrap.Plan plan = ModBootstrap.compare(localModVersion(), serverMod.orElse(null));
+
+        if (plan.needsUpgrade()) {
+            // 版本不一致且服务器开放了下载：先把自己换掉，重启后再同步文件
+            final ModBootstrap.ServerMod server = plan.server();
+            CompletableFuture
+                    .supplyAsync(() -> ModBootstrap.downloadAndQueue(
+                            fetchUrl, FMLPaths.GAMEDIR.get(), server, bootstrapTarget(server)))
+                    .whenComplete((outcome, ex) -> minecraft.execute(() -> onBootstrap(fetchUrl, outcome, ex)));
+            return;
+        }
+        if (plan.needsManualUpgrade()) {
+            becomeNotice("同步模组版本不一致，需要手动更换", plan.describe());
+            return;
+        }
+        fetchManifestNow(fetchUrl);
+    }
+
+    private void onBootstrap(String fetchUrl, ModBootstrap.Outcome outcome, Throwable error) {
+        if (error != null) {
+            LOGGER.warn("FTYUpater 下载同步模组失败: {}", error.toString());
+            becomeNotice("下载同步模组失败", String.valueOf(error));
+            return;
+        }
+        if (outcome == null || !outcome.queued()) {
+            becomeNotice("下载同步模组失败", outcome == null ? "没有结果" : outcome.message());
+            return;
+        }
+        // 成功：模组已排进 pending，退出游戏后由 ApplyHelper 换上去。
+        // 这一轮不再同步文件——用旧模组同步新协议的文件，只会把本地搞乱。
+        becomeNotice("需要先换同步模组", outcome.message());
+    }
+
+    /** 替换目标：优先就地替换自己那个 jar，避免新旧两个 jar 同时被加载。 */
+    private static String bootstrapTarget(ModBootstrap.ServerMod server) {
+        return ModBootstrap.ownJarName()
+                .map(name -> "mods/" + name)
+                .orElse("mods/FTYUpater-" + server.version() + ".jar");
+    }
+
+    private static String localModVersion() {
+        return net.minecraftforge.fml.ModList.get()
+                .getModContainerById(FTYUpater.MODID)
+                .map(container -> container.getModInfo().getVersion().toString())
+                .orElse("");
+    }
+
+    private void fetchManifestNow(String fetchUrl) {
         CompletableFuture.supplyAsync(() -> PackClient.fetchManifest(fetchUrl))
                 .whenComplete((result, error) -> minecraft.execute(() -> onManifest(result, error)));
     }
@@ -164,7 +226,14 @@ public final class JoinCheckScreen extends Screen {
             Path gameDir = FMLPaths.GAMEDIR.get();
             SyncPaths paths = new SyncPaths(gameDir);
             this.protectedSet = protectedPaths(gameDir);
-            this.scan = LocalScanner.scan(gameDir, manifest);
+            // 哈希缓存：上万文件的整合包不能每次进服都全量重读
+            HashCache cache = new HashCache(paths.hashCacheFile());
+            this.scan = LocalScanner.scan(gameDir, manifest, cache);
+            try {
+                cache.save();
+            } catch (RuntimeException ignored) {
+                // 缓存写不进去不影响检查结果，下次重算即可
+            }
             LocalState state = new StateStore(paths.stateFile()).load();
             this.diff = DiffEngine.diff(manifest, scan.present(), scan.manualDisabled(),
                     state.optOut(), state.ignored(), protectedSet, pendingTargets(paths));
@@ -216,7 +285,19 @@ public final class JoinCheckScreen extends Screen {
     }
 
     private void becomeNotice(String message) {
+        becomeNotice(message, "");
+    }
+
+    /**
+     * 只提示、不给操作按钮的状态。
+     *
+     * @param message 状态行（一句话）
+     * @param detail  第二行细节；空串表示不显示
+     */
+    private void becomeNotice(String message, String detail) {
         this.statusLine = message;
+        this.reportLine = detail == null ? "" : detail;
+        this.reportOk = false;
         this.decision = new JoinDecision.Decision(JoinDecision.Action.CONTINUE_WITH_NOTICE, false, "notice");
         this.phase = Phase.READY;
         rebuildWidgets();

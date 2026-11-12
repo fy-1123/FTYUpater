@@ -29,6 +29,7 @@ import java.util.concurrent.Executors;
  * GET /api/v1/health
  * GET /api/v1/pack[?generation=&lt;id&gt;]
  * GET /api/v1/generations
+ * GET /api/v1/mod
  * GET /api/v1/files/&lt;sha256&gt;
  * </pre>
  */
@@ -44,6 +45,7 @@ public final class HttpSyncServer {
     private final String bindAddress;
     private final SyncPackRepository repository;
     private final String modVersion;
+    private volatile ModArtifact modArtifact;
 
     private HttpServer server;
     private ExecutorService executor;
@@ -95,6 +97,24 @@ public final class HttpSyncServer {
         return boundPort;
     }
 
+    /**
+     * 登记「同步模组自身」的产物，供 {@code GET /api/v1/mod} 返回。
+     *
+     * <p>自举用：客户端版本与服务器不一致时，先按这个把新模组取回去，重启后
+     * 再用新模组的新协议做真正的文件同步。传 null 表示不提供（开发环境没有 jar）。</p>
+     *
+     * <p>调用方必须保证 {@code artifact.sha256()} 对应的内容已经放进对象存储，
+     * 否则客户端会拿到一个 404 的下载地址。</p>
+     */
+    public void setModArtifact(ModArtifact artifact) {
+        this.modArtifact = artifact;
+    }
+
+    /** 当前登记的模组产物（诊断用）。 */
+    public ModArtifact modArtifact() {
+        return modArtifact;
+    }
+
     private void handle(HttpExchange exchange) throws IOException {
         try {
             if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
@@ -111,6 +131,8 @@ public final class HttpSyncServer {
                 handlePack(exchange, uri);
             } else if (path.equals(API_PREFIX + "/generations")) {
                 handleGenerations(exchange);
+            } else if (path.equals(API_PREFIX + "/mod")) {
+                handleMod(exchange);
             } else if (path.startsWith(FILES_PREFIX)) {
                 handleFile(exchange, path.substring(FILES_PREFIX.length()));
             } else {
@@ -163,6 +185,33 @@ public final class HttpSyncServer {
             array.add(item);
         }
         json.add("generations", array);
+        sendJson(exchange, 200, json);
+    }
+
+    /**
+     * {@code GET /api/v1/mod} —— 自举接口：告诉客户端服务器上跑的同步模组是哪个版本、多大、怎么下。
+     *
+     * <p>这个响应的字段一旦发布就只能加不能改：它得让**所有历史版本**的客户端都能读懂，
+     * 否则旧客户端没法把自己换成新版，自举就断了。</p>
+     */
+    private void handleMod(HttpExchange exchange) throws IOException {
+        ModArtifact artifact = modArtifact;
+        JsonObject json = new JsonObject();
+        json.addProperty("ok", true);
+        json.addProperty("mod", MOD_ID);
+        json.addProperty("schema", SCHEMA);
+        json.addProperty("modVersion", modVersion);
+        if (artifact == null) {
+            // 开发环境（classes 目录）没有可下载的 jar，如实说，不要给个假地址
+            json.addProperty("available", false);
+            json.addProperty("reason", "服务端没有可下载的模组 jar（开发环境运行）");
+            sendJson(exchange, 200, json);
+            return;
+        }
+        json.addProperty("available", true);
+        json.addProperty("sha256", artifact.sha256());
+        json.addProperty("size", artifact.size());
+        json.addProperty("download", artifact.downloadPath());
         sendJson(exchange, 200, json);
     }
 

@@ -24,6 +24,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HttpSyncServerTest {
@@ -168,6 +169,50 @@ class HttpSyncServerTest {
     @Test
     void unknownPathIsNotFound() throws Exception {
         assertEquals(404, get("/api/v1/nope").statusCode());
+    }
+
+    @Test
+    void modEndpointSaysUnavailableWithoutJar() throws Exception {
+        HttpResponse<String> response = get("/api/v1/mod");
+
+        assertEquals(200, response.statusCode());
+        JsonObject json = JsonParser.parseString(response.body()).getAsJsonObject();
+        assertTrue(json.get("ok").getAsBoolean());
+        assertEquals("ftyupater", json.get("mod").getAsString());
+        assertEquals("2.0.0", json.get("modVersion").getAsString());
+        assertFalse(json.get("available").getAsBoolean());
+        assertTrue(json.has("reason"));
+        // 不可用时绝不能给下载地址，否则客户端会去拉一个不存在的文件
+        assertFalse(json.has("download"));
+    }
+
+    @Test
+    void modEndpointDescribesRegisteredArtifact() throws Exception {
+        String content = "fake-jar-bytes";
+        String sha = Hash.sha256(content.getBytes(StandardCharsets.UTF_8));
+        server.setModArtifact(new ModArtifact("2.0.0", sha, content.length()));
+
+        HttpResponse<String> response = get("/api/v1/mod");
+
+        assertEquals(200, response.statusCode());
+        JsonObject json = JsonParser.parseString(response.body()).getAsJsonObject();
+        assertTrue(json.get("available").getAsBoolean());
+        assertEquals(sha, json.get("sha256").getAsString());
+        assertEquals(content.length(), json.get("size").getAsLong());
+        assertEquals("/api/v1/files/" + sha, json.get("download").getAsString());
+    }
+
+    @Test
+    void modArtifactRejectsBadInput() {
+        assertThrows(IllegalArgumentException.class, () -> new ModArtifact("", "a".repeat(64), 1));
+        assertThrows(IllegalArgumentException.class, () -> new ModArtifact("2.0.0", "not-a-hash", 1));
+        assertThrows(IllegalArgumentException.class, () -> new ModArtifact("2.0.0", "a".repeat(64), -1));
+    }
+
+    @Test
+    void modArtifactFromJarSkipsMissingFile() throws Exception {
+        assertTrue(ModArtifact.fromJar(gameDir.resolve("nope.jar"), "2.0.0").isEmpty());
+        assertTrue(ModArtifact.fromJar(null, "2.0.0").isEmpty());
     }
 
     @Test
