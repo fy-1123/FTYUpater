@@ -147,6 +147,10 @@ tasks.named('processResources').configure {
     // 之前 mods.toml 写死 version="1.0.0"，导致 jar 叫 FTYUpater-2.0.0.jar 而模组列表显示 1.0.0，
     // /api/v1/health 也回报 1.0.0。这里做纯文本替换，避开 expand 与 Forge 占位符的冲突。
     def modVersion = project.property('mod_version')
+    // 必须显式声明成输入：filter 闭包里用到的值 Gradle 追踪不到，
+    // 否则改了 mod_version 后 processResources 仍然 UP-TO-DATE，
+    // 打出来的 jar 里 version 还是旧号（2026-11-13 踩过：升到 2.1.0 后 jar 内仍是 2.0.0）。
+    inputs.property('mod_version', modVersion)
     filesMatching('META-INF/mods.toml') {
         filter { line -> line.replace('${mod_version}', modVersion) }
     }

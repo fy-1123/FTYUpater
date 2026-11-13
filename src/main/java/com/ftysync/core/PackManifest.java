@@ -15,7 +15,14 @@ import java.util.Optional;
  */
 public final class PackManifest {
 
-    /** 协议版本；不匹配即拒绝同步。 */
+    /**
+     * 协议版本；不匹配即拒绝同步。
+     *
+     * <p><b>加了 bundles 字段也仍然是 2</b>：老客户端（2.0.x）用 Gson 解析时会忽略不认识的
+     * 顶层字段，照旧只读 {@code files} 逐个下载，于是「这次能正常工作」；它同步完成后新模组
+     * 作为普通文件落进 {@code mods/}，下次启动自然变成新版、用上 bundle。
+     * 升 SCHEMA 会让老客户端直接拒绝解析，自举链就断了。</p>
+     */
     public static final int SCHEMA = 2;
 
     private final String packId;
@@ -25,9 +32,15 @@ public final class PackManifest {
     private final String minecraft;
     private final String loader;
     private final Map<String, PackEntry> entries;
+    private final List<BundleRef> bundles;
 
     public PackManifest(String packId, String generation, String parentGeneration, String createdAt,
                         String minecraft, String loader, List<PackEntry> entries) {
+        this(packId, generation, parentGeneration, createdAt, minecraft, loader, entries, null);
+    }
+
+    public PackManifest(String packId, String generation, String parentGeneration, String createdAt,
+                        String minecraft, String loader, List<PackEntry> entries, List<BundleRef> bundles) {
         if (packId == null || packId.isBlank()) {
             throw new ManifestException("清单缺少 packId");
         }
@@ -49,6 +62,7 @@ public final class PackManifest {
             }
         }
         this.entries = Collections.unmodifiableMap(map);
+        this.bundles = bundles == null ? List.of() : List.copyOf(bundles);
     }
 
     public String packId() {
@@ -88,10 +102,20 @@ public final class PackManifest {
         return entries.size();
     }
 
+    /**
+     * 服务端为小文件准备的归档列表。
+     *
+     * <p>空表示「这个代际没有打包」——老服务端、或全部文件都超过 {@link BundlePlan#SMALL_MAX_BYTES}。
+     * 客户端拿到空列表就老老实实逐文件下载，这条路径永远可用。</p>
+     */
+    public List<BundleRef> bundles() {
+        return bundles;
+    }
+
     /** 序列化为协议 JSON。 */
     public String toJson() {
         Dto dto = new Dto(SCHEMA, packId, generation, parentGeneration, createdAt, minecraft, loader,
-                List.copyOf(entries.values()));
+                List.copyOf(entries.values()), bundles);
         return Json.GSON.toJson(dto);
     }
 
@@ -135,15 +159,32 @@ public final class PackManifest {
                 throw new ManifestException("清单条目非法: " + e.getMessage(), e);
             }
         }
+        List<BundleRef> bundles;
+        if (dto.bundles() == null || dto.bundles().isEmpty()) {
+            bundles = List.of();
+        } else {
+            bundles = new java.util.ArrayList<>(dto.bundles().size());
+            for (BundleRef ref : dto.bundles()) {
+                if (ref == null) {
+                    throw new ManifestException("清单 bundles 含空条目");
+                }
+                try {
+                    bundles.add(new BundleRef(ref.sha256(), ref.size(), ref.count()));
+                } catch (IllegalArgumentException | NullPointerException e) {
+                    throw new ManifestException("清单 bundle 非法: " + e.getMessage(), e);
+                }
+            }
+        }
         try {
             return new PackManifest(dto.packId(), dto.generation(), dto.parentGeneration(),
-                    dto.createdAt(), dto.minecraft(), dto.loader(), entries);
+                    dto.createdAt(), dto.minecraft(), dto.loader(), entries, bundles);
         } catch (IllegalArgumentException e) {
             throw new ManifestException("清单非法: " + e.getMessage(), e);
         }
     }
 
     private record Dto(int schema, String packId, String generation, String parentGeneration,
-                       String createdAt, String minecraft, String loader, List<PackEntry> files) {
+                       String createdAt, String minecraft, String loader, List<PackEntry> files,
+                       List<BundleRef> bundles) {
     }
 }

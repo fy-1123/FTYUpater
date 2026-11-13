@@ -76,8 +76,18 @@ class ModBootstrapTest {
 
         assertEquals(ModBootstrap.Kind.SERVER_NEWER, plan.kind());
         assertTrue(plan.needsUpgrade());
-        // 关键：版本没对齐之前不能同步文件
-        assertFalse(plan.maySyncFiles());
+        // 关键：换模组不该拦住这一轮同步——老客户端读得懂新清单（schema 一直是 2）
+        assertTrue(plan.maySyncFiles(),
+                "版本不一致时仍必须允许同步文件，否则玩家会被挡在门外，自举链反而断了");
+    }
+
+    @Test
+    void everyKindAllowsSync() {
+        // maySyncFiles 永远是 true：换模组是后台排队的事，不是进服的前置条件
+        for (ModBootstrap.Kind kind : ModBootstrap.Kind.values()) {
+            ModBootstrap.Plan plan = new ModBootstrap.Plan(kind, "2.0.0", mod("2.1.0", true));
+            assertTrue(plan.maySyncFiles(), kind + " 也应该允许同步文件");
+        }
     }
 
     @Test
@@ -120,7 +130,7 @@ class ModBootstrapTest {
         assertEquals(ModBootstrap.Kind.SERVER_NEWER, plan.kind());
         assertFalse(plan.needsUpgrade());
         assertTrue(plan.needsManualUpgrade());
-        assertFalse(plan.maySyncFiles());
+        assertTrue(plan.maySyncFiles(), "换不了模组也要让玩家先正常同步");
     }
 
     // ------------------------------------------------------------ 响应解析

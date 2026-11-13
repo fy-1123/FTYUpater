@@ -143,8 +143,10 @@ public final class JoinCheckScreen extends Screen {
         this.sourceUrl = url;
         rememberSource(url);
         final String fetchUrl = url;
-        // 先对版本，再拉清单：两边对「清单长什么样」的理解可能不一样，
-        // 版本不一致时同步文件没有意义（见 ModBootstrap 的类注释）。
+        // 先看一眼服务器上的同步模组版本，但**不拦**同步：
+        // 协议 schema 一直是 2，老客户端照样能读懂新清单，所以这一轮让它正常工作；
+        // 新模组在后台悄悄排进 pending，退出游戏后由 ApplyHelper 换上，
+        // 下次启动就是新版、用上新行为（bundle 传输）。
         CompletableFuture
                 .supplyAsync(() -> ModBootstrap.fetch(fetchUrl))
                 .whenComplete((serverMod, error) -> minecraft.execute(
@@ -158,34 +160,33 @@ public final class JoinCheckScreen extends Screen {
         ModBootstrap.Plan plan = ModBootstrap.compare(localModVersion(), serverMod.orElse(null));
 
         if (plan.needsUpgrade()) {
-            // 版本不一致且服务器开放了下载：先把自己换掉，重启后再同步文件
+            // 后台把新模组下下来排进 pending；与此同时照常同步文件，不等它。
             final ModBootstrap.ServerMod server = plan.server();
             CompletableFuture
                     .supplyAsync(() -> ModBootstrap.downloadAndQueue(
                             fetchUrl, FMLPaths.GAMEDIR.get(), server, bootstrapTarget(server)))
-                    .whenComplete((outcome, ex) -> minecraft.execute(() -> onBootstrap(fetchUrl, outcome, ex)));
-            return;
-        }
-        if (plan.needsManualUpgrade()) {
-            becomeNotice("同步模组版本不一致，需要手动更换", plan.describe());
-            return;
+                    .whenComplete((outcome, ex) -> minecraft.execute(() -> onBootstrap(outcome, ex)));
+        } else if (plan.needsManualUpgrade()) {
+            // 服务器没开放下载：同步照做，但要提醒玩家自己去换模组
+            this.statusLine = "服务器同步模组是 " + plan.server().version() + "，建议手动更新（不影响本次同步）";
         }
         fetchManifestNow(fetchUrl);
     }
 
-    private void onBootstrap(String fetchUrl, ModBootstrap.Outcome outcome, Throwable error) {
+    private void onBootstrap(ModBootstrap.Outcome outcome, Throwable error) {
         if (error != null) {
             LOGGER.warn("FTYUpater 下载同步模组失败: {}", error.toString());
-            becomeNotice("下载同步模组失败", String.valueOf(error));
             return;
         }
         if (outcome == null || !outcome.queued()) {
-            becomeNotice("下载同步模组失败", outcome == null ? "没有结果" : outcome.message());
+            LOGGER.warn("FTYUpater 下载同步模组未成功: {}",
+                    outcome == null ? "没有结果" : outcome.message());
             return;
         }
-        // 成功：模组已排进 pending，退出游戏后由 ApplyHelper 换上去。
-        // 这一轮不再同步文件——用旧模组同步新协议的文件，只会把本地搞乱。
-        becomeNotice("需要先换同步模组", outcome.message());
+        // 新模组已排进 pending，退出游戏后由 ApplyHelper 换上去。
+        // 这里只提示一句，不打断本轮同步——本轮文件已经用旧协议正常处理了。
+        this.reportLine = outcome.message();
+        this.reportOk = true;
     }
 
     /** 替换目标：优先就地替换自己那个 jar，避免新旧两个 jar 同时被加载。 */

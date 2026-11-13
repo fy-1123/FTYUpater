@@ -1,5 +1,8 @@
 package com.ftysync.client;
 
+import com.ftysync.core.BundleFormat;
+import com.ftysync.core.BundlePlan;
+import com.ftysync.core.BundleRef;
 import com.ftysync.core.DiffResult;
 import com.ftysync.core.Hash;
 import com.ftysync.core.LocalState;
@@ -120,6 +123,8 @@ public final class SyncEngine {
         for (SyncAction action : downloadActions) {
             shas.add(action.toSha256());
         }
+        downloadBundles(manifest, downloadActions, stagingDir, staged, errors);
+        shas.removeAll(staged.keySet());
         downloadAll(shas, stagingDir, staged, downloadErrors, errors);
 
         for (SyncAction action : downloadActions) {
@@ -182,6 +187,135 @@ public final class SyncEngine {
         }
         appendLog(paths, generation, installed.size(), updated.size(), deleted.size(), pending.size(), failed.size());
         return new SyncReport(generation, installed, updated, deleted, pending, failed, errors);
+    }
+
+    /**
+     * 先把能凑进 bundle 的小文件一次取回，再拆包落到暂存目录。
+     *
+     * <p>三条「失败就退回逐文件下载」的保险：</p>
+     * <ol>
+     *   <li>清单里没有 {@code bundles}（老服务端，或者文件都很大）；</li>
+     *   <li>本地算出的分组与服务端给的 {@code count} 对不上（说明两端规则不一致）；</li>
+     *   <li>某个 bundle 下载失败或拆包出错——只把这一组退回逐文件，其他组照常。</li>
+     * </ol>
+     *
+     * <p>拆包后逐个校验 SHA256：归档本身校验过，但拆出来的字节仍然要自己验一遍，
+     * 否则归档格式有 bug 时会把坏文件写进游戏目录。</p>
+     */
+    private void downloadBundles(PackManifest manifest, List<SyncAction> downloadActions, Path stagingDir,
+                                 Map<String, Path> staged, List<String> errors) {
+        List<BundleRef> refs = manifest.bundles();
+        if (refs.isEmpty()) {
+            return;
+        }
+        Set<String> wanted = new LinkedHashSet<>();
+        for (SyncAction action : downloadActions) {
+            wanted.add(action.toSha256());
+        }
+        if (wanted.isEmpty()) {
+            return;
+        }
+
+        // 用与服务器相同的规则重算分组，只保留「这次真的需要下载」的组
+        List<BundlePlan.Group> groups = BundlePlan.plan(manifest.entries().values());
+        if (groups.size() != refs.size()) {
+            // 规则对不上：不冒险，全部走逐文件
+            return;
+        }
+
+        Path bundleDir = stagingDir.resolve("bundles");
+        try {
+            Files.createDirectories(bundleDir);
+        } catch (IOException e) {
+            errors.add("无法创建 bundle 暂存目录: " + describe(e));
+            return;
+        }
+
+        for (int i = 0; i < groups.size(); i++) {
+            BundlePlan.Group group = groups.get(i);
+            BundleRef ref = refs.get(i);
+            if (ref.count() != group.members().size()) {
+                // 数量不一致：这组退回逐文件
+                continue;
+            }
+            boolean needed = false;
+            for (PackEntry entry : group.members()) {
+                if (wanted.contains(entry.sha256())) {
+                    needed = true;
+                    break;
+                }
+            }
+            if (!needed) {
+                continue;
+            }
+            try {
+                unpackBundle(ref, group, bundleDir, stagingDir, staged);
+            } catch (Exception e) {
+                // 这组退回逐文件下载：不把错误往上抛，也不要污染 errors
+                // （逐文件下载成功的话，玩家不该看到「bundle 失败」这种内部细节）
+            }
+        }
+    }
+
+    private void unpackBundle(BundleRef ref, BundlePlan.Group group, Path bundleDir, Path stagingDir,
+                              Map<String, Path> staged) throws Exception {
+        Path archive = bundleDir.resolve(ref.sha256());
+        if (!Files.isRegularFile(archive) || !Hash.sha256(archive).equals(ref.sha256())) {
+            downloadTo(ref.sha256(), archive);
+        }
+        byte[] data = Files.readAllBytes(archive);
+        List<BundleFormat.IndexEntry> index = BundleFormat.readIndex(data);
+        if (index.size() != group.members().size()) {
+            throw new IOException("bundle 成员数与清单不符");
+        }
+        Map<String, BundleFormat.IndexEntry> bySha = new java.util.HashMap<>();
+        for (BundleFormat.IndexEntry entry : index) {
+            bySha.put(entry.sha256(), entry);
+        }
+        for (PackEntry member : group.members()) {
+            BundleFormat.IndexEntry entry = bySha.get(member.sha256());
+            if (entry == null) {
+                throw new IOException("bundle 里缺少 " + member.sha256());
+            }
+            byte[] content = BundleFormat.slice(data, entry);
+            String actual = Hash.sha256(content);
+            if (!actual.equals(member.sha256())) {
+                throw new IOException("bundle 内容哈希不符：期望 " + member.sha256() + "，实际 " + actual);
+            }
+            Path target = stagingDir.resolve(member.sha256());
+            Files.write(target, content);
+            staged.put(member.sha256(), target);
+        }
+    }
+
+    /** 下载单个对象到指定路径（bundle 归档用；与逐文件下载同一套重试逻辑）。 */
+    private void downloadTo(String sha, Path target) throws Exception {
+        Exception last = null;
+        Path part = target.resolveSibling(target.getFileName() + ".part");
+        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            try {
+                Files.deleteIfExists(part);
+                HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/files/" + sha))
+                        .timeout(Duration.ofSeconds(30))
+                        .GET()
+                        .build();
+                HttpResponse<Path> response = httpClient.send(request, HttpResponse.BodyHandlers.ofFile(part));
+                if (response.statusCode() != 200) {
+                    throw new IOException("HTTP " + response.statusCode());
+                }
+                String actual = Hash.sha256(part);
+                if (!actual.equals(sha)) {
+                    throw new IOException("哈希不符：期望 " + sha + "，实际 " + actual);
+                }
+                Files.move(part, target, StandardCopyOption.REPLACE_EXISTING);
+                return;
+            } catch (Exception e) {
+                last = e;
+                Files.deleteIfExists(part);
+                Thread.sleep(100L * attempt);
+            }
+        }
+        throw new IOException("下载失败: " + (last == null ? "未知" : describe(last)), last);
     }
 
     private void downloadAll(Set<String> shas, Path stagingDir, Map<String, Path> staged,

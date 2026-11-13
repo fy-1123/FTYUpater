@@ -1,17 +1,24 @@
 package com.ftysync.server;
 
+import com.ftysync.core.BundleFormat;
+import com.ftysync.core.BundlePlan;
+import com.ftysync.core.BundleRef;
 import com.ftysync.core.Hash;
 import com.ftysync.core.PackEntry;
 import com.ftysync.core.PackManifest;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 /**
  * 扫描 → 存储对象 → 生成新代际 → 追加 journal。
@@ -72,14 +79,54 @@ public final class PackPublisher {
         String generation = GENERATION_TIME.format(now) + "-" + contentHash.substring(0, 8);
         String createdAt = DateTimeFormatter.ISO_INSTANT.format(now);
         List<PackEntry> entries = scanned.stream().map(ScannedFile::toEntry).toList();
+        List<BundleRef> bundles = buildBundles(entries, scanned);
         PackManifest manifest = new PackManifest(packId, generation, parent, createdAt,
-                minecraft, loader, entries);
+                minecraft, loader, entries, bundles);
 
         // 先写清单再写 journal：/pack 永远不会指向不存在的清单
         generations.writeManifest(generation, manifest.toJson());
         journal.append(new GenerationJournal.Entry(generation, parent, contentHash, createdAt, entries.size()));
         prune(journal.entries());
         return new PublishResult(manifest, true);
+    }
+
+    /**
+     * 按 {@link BundlePlan} 的确定性规则把小文件打成若干归档，写进对象存储。
+     *
+     * <p>只把「这个代际真正会用到」的文件打进包：成员取自 {@code entries}，
+     * 客户端自己也用同一套规则分组，两边算出的成员集合一致。</p>
+     *
+     * <p>打包失败不拦发布——归档只是提速手段，逐文件下载那条路永远在。</p>
+     */
+    private List<BundleRef> buildBundles(List<PackEntry> entries, List<ScannedFile> scanned) {
+        Map<String, Path> sources = scanned.stream()
+                .collect(Collectors.toMap(ScannedFile::sha256, ScannedFile::source, (a, b) -> a));
+        List<BundleRef> refs = new ArrayList<>();
+        for (BundlePlan.Group group : BundlePlan.plan(entries)) {
+            List<BundleFormat.Member> members = new ArrayList<>(group.members().size());
+            boolean complete = true;
+            for (PackEntry entry : group.members()) {
+                Path source = sources.get(entry.sha256());
+                if (source == null) {
+                    // 同一 sha 对应多个路径时 sources 只留一个，缺了说明扫描结果不自洽，跳过这组
+                    complete = false;
+                    break;
+                }
+                members.add(new BundleFormat.Member(entry.sha256(), source));
+            }
+            if (!complete) {
+                continue;
+            }
+            try {
+                byte[] data = BundleFormat.build(members);
+                String sha = Hash.sha256(data);
+                store.putBytes(data, sha);
+                refs.add(new BundleRef(sha, data.length, members.size()));
+            } catch (IOException | RuntimeException e) {
+                // 归档只是优化；失败就让客户端退回逐文件下载
+            }
+        }
+        return List.copyOf(refs);
     }
 
     private PackManifest readManifest(String generation) {

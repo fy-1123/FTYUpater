@@ -44,7 +44,7 @@ FTYUpater 是一个 **Minecraft Forge 1.20.1** 的服务器模组包同步模组
 
 | 目的 | 命令 | 说明 |
 | --- | --- | --- |
-| 逻辑正确性 | `.\gradlew.bat test` | 纯 JVM 单元测试，不启动游戏（**当前 289 个方法 / 288 过 / 1 skip**） |
+| 逻辑正确性 | `.\gradlew.bat test` | 纯 JVM 单元测试，不启动游戏（**当前 336 个方法 / 335 过 / 1 skip**） |
 | 同步场景 | `.\gradlew.bat test --tests "com.ftysync.client.SyncScenarioTest"` | 13 项端到端（进程内 HttpSyncServer），见 `docs/status-matrix.md` §G |
 | 回退 / 回收站 / 迁移 | `.\gradlew.bat test --tests "com.ftysync.client.Rollback*" --tests "com.ftysync.client.TrashBrowserTest" --tests "com.ftysync.client.V1MigrationTest"` | 56 项（Planner 13 / Service 9 / Detect 11 / Trash 13 / V1 10） |
 | ApplyHelper | `.\gradlew.bat test --tests "com.ftysync.helper.*"` | 36 项（MiniJson 17 / PendingApplier 19） |

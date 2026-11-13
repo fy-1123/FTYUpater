@@ -1,6 +1,6 @@
 # HANDOVER.md — 交接快照
 
-> 更新时间：2026-11-13（新增小文件同步性能优化——并发 4→16 + `HashCache` mtime/size 缓存；新增自举接口 `GET /api/v1/mod` 让旧客户端先换模组再同步；测试 289 项、jar 260,299 字节。此前 2026-11-10 修端口占用提示 + 删 `syncFolder` 死键 + 模组版本号注入 + `clientpackFolder` 语义；M5 + M6 于 2026-11-08 完成）
+> 更新时间：2026-11-13（**v2.1.0**：小文件打包 bundle 落地——`BundleFormat`/`BundlePlan`/`BundleRef` + 服务端打包 + 客户端拆包，协议 `schema` 仍为 2 保证 2.0.x 老客户端照常逐文件同步并在下次启动自动升级；测试 336 项、jar 275,325 字节。同日更早：性能优化 并发 4→16 + `HashCache`、自举接口 `GET /api/v1/mod`。此前 2026-11-10 修端口占用提示 + 删 `syncFolder` 死键 + 模组版本号注入 + `clientpackFolder` 语义；M5 + M6 于 2026-11-08 完成）
 > 更新人：AI 协作者
 > 读者：下一位接手本项目的人 / AI。开工前请先读 `agent.md` 第 2 节。
 
@@ -8,11 +8,11 @@
 
 ## 1. 一句话现状
 
-**M1–M6 全部实现完毕；M5（版本回退 + ApplyHelper）与 M6（回收站还原 + v1 迁移 + E2E 清单）于 2026-11-08 完成。所有逻辑都有纯 JVM 单测覆盖；所有需要鼠标点击的界面流程仍「未在真机验证」（用户 2026-11-07 明确要求不上真机），清单在 `docs/testing.md`。**
+**M1–M6 全部实现完毕，并在 2026-11-13 进入 v2.1.0（小文件打包 + 性能优化 + 自举）。M5（版本回退 + ApplyHelper）与 M6（回收站还原 + v1 迁移 + E2E 清单）于 2026-11-08 完成。所有逻辑都有纯 JVM 单测覆盖；所有需要鼠标点击的界面流程仍「未在真机验证」（用户 2026-11-07 明确要求不上真机），清单在 `docs/testing.md`。**
 
-- 测试：`.\gradlew.bat test --offline` → **289 个测试方法 / 288 PASSED / 0 FAILED / 1 SKIPPED**（skip 的是 `LiveSyncIT`，需要 dev 服务器在跑）。数字以 `build/test-results/test/*.xml` 求和为准（2026-11-13 实测：33 个 XML，`tests 289, failures 0, skipped 1`）。
-- 编译：`compileJava --offline` → SUCCESS（1m24s，仅 3 条 `ModLoadingContext.get()` removal 警告）。
-- 打包：`build --offline` → SUCCESS（1m3s，`addMixinsToJar` + `jar` + `reobfJar` 均执行），产物 **`build/libs/FTYUpater-2.0.0.jar`**（260,299 字节，含 `ftyupater.mixins.json` + `ftyupater.refmap.json` + `helper/*` + `RollbackScreen` + `TrashScreen` + `HashCache` + `ModBootstrap` + `ModArtifact` + 全部 M5/M6 新类；jar 内 `mods.toml` 的 `version="2.0.0"` 由 `gradle.properties` 注入）。v1 旧 jar 已移入 `.trash-v1-20261106/`。
+- 测试：`.\gradlew.bat test --offline` → **336 个测试方法 / 335 PASSED / 0 FAILED / 1 SKIPPED**（skip 的是 `LiveSyncIT`，需要 dev 服务器在跑）。数字以 `build/test-results/test/*.xml` 求和为准（2026-11-13 实测：37 个 XML，`tests 336, failures 0, skipped 1`）。
+- 编译：`compileJava --offline` → SUCCESS（仅 3 条 `ModLoadingContext.get()` removal 警告）。
+- 打包：`build --offline` → SUCCESS（1m31s，`addMixinsToJar` + `jar` + `reobfJar` 均执行），产物 **`build/libs/FTYUpater-2.1.0.jar`**（275,325 字节，含 `ftyupater.mixins.json` + `ftyupater.refmap.json` + `helper/*` + `RollbackScreen` + `TrashScreen` + `HashCache` + `ModBootstrap` + `ModArtifact` + `BundleFormat`/`BundlePlan`/`BundleRef`；jar 内 `mods.toml` 的 `version="2.1.0"` 由 `gradle.properties` 注入，`processResources` 已把 `mod_version` 声明成 `inputs.property`，否则改版本号后该任务仍 UP-TO-DATE）。v1 旧 jar 已移入 `.trash-v1-20261106/`。
 - **主菜单按钮已移除**：`client/ClientEvents.java`（唯一出处）已删除，`ModConfig.CLIENT.autoCheckOnMainMenu` 一并删除。启动游戏不再发任何同步网络请求，同步只发生在进服时。
 - **界面已重写**：`client/gui/JoinCheckScreen.java` 改用原版 `ObjectSelectionList`，全部纵向坐标由 `client/gui/CheckLayout.java` 现算（按钮贴底、列表吃中间），`CheckLayoutTest` 在 160~3840 宽 × 40~2160 高逐像素断言「文字/列表/按钮三者不重叠」；可选模组行自带「我不要 / 恢复」按钮。
 - **GUI 点击验收仍未完成**：布局的「不重叠」已由 `CheckLayoutTest` 在数学层面保证，但「进服 → 点一键同步 → 重启 → 进服」这条完整点击流程还没人跑过。用户 2026-11-07 明确要求不上真机测试，因此这一项保持「未验证」，不谎报。全部 14 节手工验收项见 `docs/testing.md`（每项都是未勾选状态）。
@@ -45,6 +45,9 @@ src/main/java/com/ftysync/
     PackEntry, PackManifest, LocalFile, SyncAction, DiffResult,
     DiffEngine, LocalState, StateStore,
     HashCache（2026-11-13：mtime+size 命中即复用 sha256）
+    BundleFormat（2026-11-13：小文件归档格式，魔数 FTYB1）
+    BundlePlan（2026-11-13：两端共用的打包分组规则）
+    BundleRef（2026-11-13：清单里的 bundles 条目）
   server/（M2）
     ScannedFile, ContentScanner, ContentStore, GenerationJournal,
     GenerationStore, PackPublisher, SyncPackRepository,
@@ -67,9 +70,9 @@ src/main/java/com/ftysync/
   FTYUpater.java（启动 v2 运行时 + registerDisplayTest 广告 + DistExecutor 挂客户端启动检查）
   ModConfig.java（Server 11 键 + Client 4 键，v1 孤儿键已删）
 src/test/java/com/ftysync/
-  core/（7 个测试类，含 HashCacheTest）
+  core/（8 个测试类，含 HashCacheTest、BundleFormatTest、BundlePlanTest、PackManifestBundleTest）
   server/（5 个测试类）
-  client/（17 个测试类，含 LiveSyncIT、SyncScenarioTest、TestSyncServer、ModBootstrapTest）
+  client/（18 个测试类，含 LiveSyncIT、SyncScenarioTest、TestSyncServer、ModBootstrapTest、BundleSyncTest）
   client/gui/（1 个测试类：CheckLayoutTest）
   helper/（2 个测试类：MiniJsonTest、PendingApplierTest）
 ```
@@ -175,14 +178,15 @@ M5/M6 的功能任务已全部完成。若要继续，候选方向：
 ## 6. 如何验证 / 如何继续
 
 - 读文档：`agent.md` → `HANDOVER.md` → `docs/status-matrix.md` → `docs/plan.md` → `docs/testing.md`。
-- 只验证逻辑：`.\gradlew.bat test --offline`（约 1.5 分钟；当前 **289 个方法 / 288 过 / 1 skip**；skip 的是 `LiveSyncIT`，因为要 dev 服务器在跑）。
+- 只验证逻辑：`.\gradlew.bat test --offline`（约 1.5 分钟；当前 **336 个方法 / 335 过 / 1 skip**；skip 的是 `LiveSyncIT`，因为要 dev 服务器在跑）。
+- 只改打包 bundle：`.\gradlew.bat test --offline --tests "com.ftysync.core.BundleFormatTest" --tests "com.ftysync.core.BundlePlanTest" --tests "com.ftysync.core.PackManifestBundleTest" --tests "com.ftysync.client.BundleSyncTest"`（46 项，纯 JVM，含端到端拆包与三条退回保险）。
 - 只改界面布局：`.\gradlew.bat test --offline --tests "com.ftysync.client.gui.CheckLayoutTest"`（5 项，纯整数运算，不依赖 Minecraft）。
 - 只改 helper：`.\gradlew.bat test --offline --tests "com.ftysync.helper.*"`（36 项）。
 - 只改回退 / 回收站 / 迁移：`.\gradlew.bat test --offline --tests "com.ftysync.client.Rollback*" --tests "com.ftysync.client.TrashBrowserTest" --tests "com.ftysync.client.V1MigrationTest"`（56 项）。
 - 只改客户端代码：`.\gradlew.bat test --offline --tests "com.ftysync.client.*"`。
 - 各种同步场景：`.\gradlew.bat test --offline --tests "com.ftysync.client.SyncScenarioTest"`（13 项，纯 JVM：进程内 `HttpSyncServer` + 临时游戏目录，不启动游戏）。覆盖表见 `docs/status-matrix.md` §G。
 - 编译检查：`.\gradlew.bat compileJava --offline`（40 秒~2 分 40 秒，取决于是否触发 APT 与 downloadMcpConfig）。
-- 打包：`.\gradlew.bat build --offline`（约 1 分钟；2026-11-13 实测产物 260,299 字节）。
+- 打包：`.\gradlew.bat build --offline`（约 1.5 分钟；2026-11-13 实测产物 275,325 字节）。
 - **所有 gradle 调用走 `mc_gradle` 工具**（ADR-021）：bash 跑 `.bat` 会挂起，pwsh 直跑会把输出缓冲到进程结束。
 - **用户明确要求不上真机测试**（2026-11-07）：不跑 `runClient` / `runServer` 做 GUI 验收；界面外观目前是「逻辑已验证、外观未验证」。
 - **不要用 PowerShell `Get-Content|Set-Content` 回写源码/文档**（BOM 与 ANSI 都会坏事）。
@@ -201,7 +205,8 @@ M5/M6 的功能任务已全部完成。若要继续，候选方向：
 | M4 进服前检查 + 一键同步 | ✅ 逻辑 / ⚠️ 外观 | 界面按原版控件重写 + `CheckLayout` 布局可单测；同步场景 13 项端到端覆盖；**点击流程未在真机确认**（用户要求不上真机） |
 | M5 版本回退 + ApplyHelper | ✅ 逻辑 / ⚠️ 点击流程 | 新增 `helper/`（4 类，独立 JVM）+ `RollbackPlanner/Service/Detect` + `gui/RollbackScreen` + `PendingNotice`/`ClientStartup`/`HelperLauncher`/`ServerGeneration`；`LocalState.previousGeneration` + `advanceGeneration`；单测 63 项（含 helper 36） |
 | M6 打磨/迁移/打包 | ✅ 逻辑 / ⚠️ 点击流程 | `TrashBrowser` + `gui/TrashScreen` + `V1Migration` + `docs/testing.md`（14 节手工清单）；单测 23 项 |
-| 性能优化 + 自举（2026-11-13） | ✅ 逻辑 | `SyncEngine.CONCURRENCY` 4→16（实测 3.7 倍）+ `core/HashCache`（mtime+size 缓存，接入服务端与客户端）；`server/ModArtifact` + `GET /api/v1/mod` + `client/ModBootstrap`（版本不一致先换模组再同步）；单测 38 项（HashCache 14 / ModBootstrap 20 / HttpSyncServer +4）；全量 **289 方法 / 288 过 / 1 skip / 33 XML**；jar **260,299 字节** |
+| 性能优化 + 自举（2026-11-13） | ✅ 逻辑 | `SyncEngine.CONCURRENCY` 4→16（实测 3.7 倍）+ `core/HashCache`（mtime+size 缓存，接入服务端与客户端）；`server/ModArtifact` + `GET /api/v1/mod` + `client/ModBootstrap`（版本不一致先换模组再同步）；单测 38 项（HashCache 14 / ModBootstrap 20 / HttpSyncServer +4） |
+| v2.1.0 小文件打包 bundle（2026-11-13） | ✅ 逻辑 | `core/BundleFormat`（魔数 `FTYB1`，头不存 offset、内容确定）+ `core/BundlePlan`（≤256 KB、按 path 排序、8 MB 或 1000 成员切组、<2 成员丢弃）+ `core/BundleRef`；服务端 `PackPublisher.buildBundles` + `ContentStore.putBytes`；客户端 `SyncEngine.downloadBundles`/`unpackBundle`（拆包后再逐个校验 SHA256）。**`SCHEMA` 保持 2**，`bundles` 只是新增顶层字段 → 2.0.x 客户端忽略它照旧逐文件下载，同步后新模组落进 `mods/`，下次启动自动升级。三条退回保险（bundles 空 / 组数不符 / 成员数不符或下载失败）→ 整轮退回逐文件。同时把 `ModBootstrap.Plan.maySyncFiles()` 改为**永远 true**（原实现会把玩家挡在门外）。单测 46 项；全量 **336 方法 / 335 过 / 1 skip / 37 XML**；jar **275,325 字节**，`version="2.1.0"` |
 
 ---
 

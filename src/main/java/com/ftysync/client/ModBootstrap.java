@@ -19,16 +19,17 @@ import java.util.Locale;
 import java.util.Optional;
 
 /**
- * 自举（bootstrap）：先把自己的模组对齐，再用对齐后的模组去同步文件。
+ * 自举（bootstrap）：把同步模组本身也对齐到服务器那一版。
  *
- * <p>为什么必须有这一步：清单协议是「同步模组」定义的。服务器换了新版、协议也变了的时候，
+ * <p>为什么要有这条通道：清单协议是「同步模组」定义的。服务器换了新版、协议也变了的时候，
  * 旧客户端可能连清单都解析不了——它没法用「未来的协议」去下载「未来的自己」，这就死锁了。
  * 所以协议里留了一条字段永不变的最小接口 {@code GET /api/v1/mod}：只说「服务器上的模组是
  * 哪个版本、多大、sha 是什么、去哪儿下」。旧客户端一定读得懂这条，于是能把新模组取回去，
  * 退出游戏后由 {@code ApplyHelper} 换掉，下次启动就是新版，再用新协议做真正的同步。</p>
  *
- * <p>顺序很重要：<b>先版本一致，再同步文件</b>。版本不一致时同步文件没有意义——两边对
- * 「清单长什么样」的理解都可能不同。</p>
+ * <p><b>换模组不拦同步</b>：清单的 {@code schema} 保持为 2，新字段只加不改含义，
+ * 所以老客户端读新清单、新客户端读老清单都能工作。版本不一致时这一轮照常同步文件，
+ * 新模组只是被顺手排进 pending，等玩家退出游戏再换——玩家不会因为「模组旧了」而被挡在门外。</p>
  */
 public final class ModBootstrap {
 
@@ -101,7 +102,7 @@ public final class ModBootstrap {
             }
         }
 
-        /** 需要先升级模组才能继续同步文件。 */
+        /** 需要把模组换成服务器那一版（服务器开放了下载，可以自动换）。 */
         public boolean needsUpgrade() {
             return kind == Kind.SERVER_NEWER && server != null && server.downloadable();
         }
@@ -111,9 +112,18 @@ public final class ModBootstrap {
             return kind == Kind.SERVER_NEWER && (server == null || !server.downloadable());
         }
 
-        /** 版本一致（或本地更新），可以继续同步文件。 */
+        /**
+         * 本轮能不能照常同步文件。
+         *
+         * <p><b>永远是 true</b>：清单协议 schema 一直保持为 2，加字段不改含义，
+         * 所以老客户端读得懂新清单、新客户端也读得懂老清单。换模组是「顺手排进
+         * pending、退出后由 ApplyHelper 换上」的事，不该拦住玩家进服。</p>
+         *
+         * <p>这条方法保留着，是为了让调用处显式表达「我们确认过兼容性」，
+         * 而不是让读者以为只是忘了判断。</p>
+         */
         public boolean maySyncFiles() {
-            return kind != Kind.SERVER_NEWER;
+            return true;
         }
 
         /** 给玩家看的一句话。 */
@@ -123,7 +133,7 @@ public final class ModBootstrap {
             return switch (kind) {
                 case SAME -> "同步模组版本一致（" + mine + "）";
                 case SERVER_NEWER -> "服务器同步模组是 " + theirs + "，你的是 " + mine
-                        + "。要先换模组，重启后再同步文件——否则两边对清单的理解可能不一样。";
+                        + "。这次照常同步；新模组会在退出游戏后自动换上，下次启动就用新版。";
                 case SERVER_OLDER -> "你的同步模组（" + mine + "）比服务器的（" + theirs + "）新";
                 case UNAVAILABLE -> "服务器没有开放模组下载"
                         + (server != null && !server.reason().isBlank() ? "：" + server.reason() : "");
