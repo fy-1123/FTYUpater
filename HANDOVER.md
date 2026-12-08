@@ -86,22 +86,24 @@ src/test/java/com/ftysync/
 
 ### 3.2 服务端运行机制
 
-1. `ServerStartingEvent` → `ServerSyncRuntime.start()`：创建扫描器/存储/journal/发布器/HTTP 服务，并起单线程调度器 `ftyupater-publisher`。
-2. 每 `rescanIntervalSeconds`（默认 10s）扫描一次：
+1. `ServerStartingEvent` → `ServerSyncRuntime.start()`：创建扫描器/存储/journal/发布器/HTTP 服务，并起单线程执行器 `ftyupater-publisher`（只跑手动发布，不周期扫描）。
+2. **内容发布只由管理员指令触发**（2.1.1 起）：`/ftyupater publish` → 后台线程扫描 → 完成回话给所有管理员。
    - `gameDir/mods/*.jar`（排除 FTYUpater 自身、黑名单）→ `origin=server-mods`、`role=required`；
    - `gameDir/clientpack/**`（按游戏目录结构，递归）→ `origin=clientpack`、`role=optional`。
-3. 内容不变 → 不开新代际；内容变化（规范化行哈希变化）→ 新 generation（UTC `yyyyMMdd-HHmmss` + `-` + 内容哈希前 8 位）：
+3. 内容不变 → 不开新代际（指令会明确说「内容没有变化，沿用当前代际」）；内容变化（规范化行哈希变化）→ 新 generation（UTC `yyyyMMdd-HHmmss` + `-` + 内容哈希前 8 位）：
    - `generations/<gen>/manifest.json` 先写，再追加 `journal.jsonl`；
    - 超出 `retainGenerations`（默认 2）的最老代际被剪掉。
 4. HTTP `:8081 /api/v1`（只允许 GET）：
-   - `/health`、`/pack[?generation=]`、`/generations`、`/files/<sha>`（带 ETag，流式）。
+   - `/health`、`/pack[?generation=]`、`/generations`、`/files/<sha>`（带 ETag，流式）、`/mod`（自举下载）。
 5. 数据目录：开发下 `run/ftyupater/server/`（`journal.jsonl`、`generations/`、`objects/<sha>`）；线上是游戏目录下 `ftyupater/server/`。
+
+> **为什么取消自动扫描**：自动扫描在大整合包上代价很高（上万文件一轮全量哈希几十秒），而服主真正换包的时刻屈指可数。改成手动后，服主在「文件已经放好」这个明确时刻按一下，还能立刻看到这次发布了什么。`publishOnStartup` 默认 `false`，所以连启动时也不扫描——新服第一次部署后手动 `/ftyupater publish` 一次即可。
 
 ### 3.3 服务端配置键（`config/ftyupater-server.toml`）
 
-`enabled`、`httpPort=8081`、`bindAddress=0.0.0.0`、`advertiseSyncSource=true`、`publicSyncUrl=""`、`clientpackFolder=clientpack`、`retainGenerations=2`、`rescanIntervalSeconds=10`、`blacklist=[]`、`packId=fty`。**改配置需重启服务器**（没有热重载）。
+`enabled`、`httpPort=8081`、`bindAddress=0.0.0.0`、`advertiseSyncSource=true`、`publicSyncUrl=""`、`clientpackFolder=clientpack`、`retainGenerations=2`、`publishOnStartup=false`、`blacklist=[]`、`packId=fty`。**改配置需重启服务器**（没有热重载）。
 
-> `syncFolder` 键已于 2026-11-10 删除：它声明后从未被任何代码读取（扫描器只认 `mods/` 与 `clientpackFolder`），属于 `clientpackFolder` 之前的残留设计。旧 toml 里残留这一行不会报错，Forge 会忽略未知键。
+> `rescanIntervalSeconds` 键已于 2026-12-08 删除（2.1.1 取消周期扫描）。`syncFolder` 键已于 2026-11-10 删除（声明后从未被读取）。旧 toml 里残留这两行不会报错，Forge 会忽略未知键。
 
 客户端配置（`config/ftyupater-client.toml`）2026-11-06 起只有 4 个键：
 `enabled=true`、`syncUrl=""`、`joinCheckEnabled=true`、`autoContinueIfInSync=true`。

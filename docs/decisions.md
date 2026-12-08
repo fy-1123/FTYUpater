@@ -222,3 +222,20 @@
 - 决策：任何「当前有多少测试」的数字，一律用 `build/test-results/test/*.xml` 里 `tests` / `failures` / `skipped` 属性求和得出；不凭控制台摘要、不凭记忆。
 - 理由：Gradle 的测试输出会因过滤（`--tests`）和 UP-TO-DATE 跳过而只显示子集，控制台摘要极易误读；XML 是这次运行的真实记录。
 - 后果：状态表 B 表已注明「数字以 `build/test-results/test/*.xml` 求和为准，别看控制台摘要」。
+
+## ADR-024 内容发布改由管理员指令手动触发，取消周期自动扫描
+
+- 状态：已采纳（2026-12-08，v2.1.1，用户要求「包体更新由管理员指令手动触发，不要自动检查」）
+- 背景：v2 早期用 `rescanIntervalSeconds`（默认 10s）周期扫描 `mods/` 与 `clientpack/`。这在整合包规模上代价很高——上万文件一轮全量哈希要几十秒，而 `HashCache`（mtime+size 命中复用 SHA256）只能缓解第二轮之后，首轮和真改包那轮仍然很重。更重要的是：服主真正换包的次数屈指可数，每 10 秒空转一次纯粹是浪费。
+- 决策：
+  1. 删除 `rescanIntervalSeconds` 配置键与 `scheduleWithFixedDelay` 周期任务，`ServerSyncRuntime` 不再自建定时器。
+  2. 新增管理员指令 `/ftyupater publish`（权限等级 2）手动触发发布，`/ftyupater status` 查看服务状态。
+  3. 发布在单线程执行器 `ftyupater-publisher` 上跑，完成后 `server.execute(...)` 切回主线程把结果发给所有 OP——绝不在主线程同步扫磁盘。
+  4. `PublishReport` 记录 `ok / newGeneration / generation / fileCount / bundleCount / elapsedMs / error`，文案由它统一生成（`oneLine()` 进日志、`describe()` 进指令输出），服主能立刻分辨「发了新代际」和「内容没变、沿用当前代际」。
+  5. 新增 `publishOnStartup` 键，**默认 false**：连启动时也不自动扫描。新服第一次部署后手动 `/ftyupater publish` 一次即可。
+  6. `PUBLISHING` 用 `AtomicBoolean` 互斥，重复触发时返回「已有一轮发布在进行中」而不是并发扫两遍。
+- 理由：把「什么时候该发布」这个决定权交回给唯一知道答案的人。顺带省掉了定时器、配置项和一轮轮空转的磁盘读。
+- 后果：
+  - 服主必须记得改完文件就敲一次 `/ftyupater publish`，否则客户端仍拉旧清单。README 与配置注释里都写明了这一点。
+  - `rescanIntervalSeconds` 从配置里消失；旧 toml 残留该行会被 Forge 忽略，不报错。
+  - 未来若要恢复「可选自动扫描」，应做成显式的 `autoPublishIntervalSeconds`（0 = 关闭），而不是恢复默认开启的周期扫描。

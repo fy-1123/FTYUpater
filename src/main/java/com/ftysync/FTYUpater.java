@@ -43,4 +43,10 @@ public class FTYUpater {
     public void onServerStopping(ServerStoppingEvent event) {
         ServerSyncRuntime.stop();
     }
+
+    /** 注册 /ftyupater 指令（2.1.1 起内容发布只能手动触发）。 */
+    @SubscribeEvent
+    public void onRegisterCommands(net.minecraftforge.event.RegisterCommandsEvent event) {
+        FTYUpaterCommands.onRegisterCommands(event);
+    }
 }

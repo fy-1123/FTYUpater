@@ -38,7 +38,7 @@ public final class ModConfig {
         public final ForgeConfigSpec.ConfigValue<String> publicSyncUrl;
         public final ForgeConfigSpec.ConfigValue<String> clientpackFolder;
         public final ForgeConfigSpec.ConfigValue<Integer> retainGenerations;
-        public final ForgeConfigSpec.ConfigValue<Integer> rescanIntervalSeconds;
+        public final ForgeConfigSpec.BooleanValue publishOnStartup;
         public final ForgeConfigSpec.ConfigValue<List<? extends String>> blacklist;
         public final ForgeConfigSpec.ConfigValue<String> packId;
 
@@ -71,9 +71,14 @@ public final class ModConfig {
             retainGenerations = b.comment(
                     "保留多少代已发布内容用于一键回退（1-20）。")
                     .defineInRange("retainGenerations", 2, 1, 20);
-            rescanIntervalSeconds = b.comment(
-                    "多久重新扫描一次服务器 mods/ 与 clientpack/ 目录。")
-                    .defineInRange("rescanIntervalSeconds", 10, 2, 3600);
+            publishOnStartup = b.comment(
+                    "服务器启动时是否自动扫描并发布一次。\n"
+                            + "默认 false：按「包体更新只由管理员指令触发」的要求，启动时也不自动扫描。\n"
+                            + "新服务器第一次部署后，手动执行一次 /ftyupater publish 即可生成首个代际。\n"
+                            + "只有确实想省掉这一步时才改成 true。\n"
+                            + "注意：本模组不再周期性自动扫描，放完文件必须手动执行 /ftyupater publish，\n"
+                            + "否则客户端拿到的还是上一代清单。")
+                    .define("publishOnStartup", false);
             blacklist = b.comment(
                     "永不发布的通配符规则。含 '/' 的规则匹配整个相对路径（如 'mods/server-only.jar'）；\n"
                             + "不含 '/' 的规则只匹配文件名（如 '*.server.jar'）。不区分大小写。")

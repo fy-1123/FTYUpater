@@ -86,3 +86,17 @@
 - 事实澄清：截图是 PowerShell 的 `System.Drawing.CopyFromScreen` 截的，不是任何插件；会话里也没有可用的 `mcdev_*` 探针工具，那个 jar 从未构建成功过。
 - 结论：**不再启动 `runClient` / `runServer` 做 GUI 验收**。各种同步情况改用纯 JVM 测试覆盖（进程内 `HttpSyncServer` + `TestSyncServer`），这不属于真机测试。
 - 因此状态表里「界面外观」一项保持「未验证」，不谎报已验证。
+
+### 6.4 第五轮（2026-12-08）：包体更新改为手动触发
+
+用户原话：「搞 2.1.1，**包体更新由管理员指令手动触发，不要自动检查**」。
+
+- 需求解读：「不要自动检查」= 连周期扫描也不留，不只是在进服检查那条链路上关掉。
+- 执行：
+  1. 删掉 `rescanIntervalSeconds` 键与 `scheduleWithFixedDelay` 周期任务。
+  2. 新增 `/ftyupater publish`（权限 2）手动发布、`/ftyupater status` 查看状态。
+  3. 发布跑在单线程 `ftyupater-publisher` 上，完成后切回主线程回话给所有 OP。
+  4. 新增 `publishOnStartup` 键，默认 `false`（连启动时也不扫）。
+  5. 抽出 `core/PublishReport` 统一发布文案，配 6 项单测（含「内容没变时不能说已发布新代际」）。
+- 版本号：`2.1.0` → `2.1.1`（补丁级：没有协议变更，清单格式、HTTP 接口、配置语义都没动，只是触发方式变了）。
+- 兼容性说明：本改动纯服务端。2.1.0 的客户端连 2.1.1 的服务端，走的还是同一套 `/api/v1`，照常同步。

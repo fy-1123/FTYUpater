@@ -1,6 +1,7 @@
 package com.ftysync;
 
 import com.ftysync.core.Blacklist;
+import com.ftysync.core.PublishReport;
 import com.ftysync.server.ContentScanner;
 import com.ftysync.server.ContentStore;
 import com.ftysync.server.FilePackRepository;
@@ -19,16 +20,21 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 /**
  * 把 v2 发布管线接在 Forge 服务端生命周期上。
  *
- * <p>服务器启动 → 扫描服务器 mods/ 与 clientpack/、启动 {@code /api/v1} HTTP、按
- * {@code rescanIntervalSeconds} 周期重扫；服务器停止 → 全部关闭。配置改动需要重启服务器生效。</p>
+ * <p>服务器启动 → 起 {@code /api/v1} HTTP 服务；内容更新由管理员指令
+ * {@code /ftyupater publish} 手动触发（2.1.1 起不再周期扫描）；服务器停止 → 全部关闭。</p>
+ *
+ * <p>为什么改成手动：自动扫描在大整合包上代价很高——上万文件一轮全量哈希要几十秒，
+ * 而服主真正换包的时刻屈指可数。与其每 10 秒空转一次，不如让服主在「我已经放好文件了」
+ * 这个明确时刻按一下，顺便还能立刻看到这次到底发布了什么。</p>
  *
  * <p>HTTP 只读磁盘上的 journal/generations/objects，不持有扫描结果，因此发布线程与请求线程
  * 之间不需要额外同步。</p>
@@ -39,11 +45,14 @@ public final class ServerSyncRuntime {
     private static final String STORE_SUBDIR = "ftyupater/server";
 
     private static HttpSyncServer http;
-    private static ScheduledExecutorService scheduler;
+    private static ExecutorService publishExecutor;
     private static PackPublisher publisher;
     private static Path storeDir;
     private static volatile boolean running;
     private static com.ftysync.core.HashCache hashCache;
+
+    /** 同一时刻只允许一轮发布：两轮并发扫描会互相覆盖对象存储与 journal。 */
+    private static final AtomicBoolean PUBLISHING = new AtomicBoolean();
 
     private ServerSyncRuntime() {
     }
@@ -60,8 +69,8 @@ public final class ServerSyncRuntime {
             warnIfClientpackLooksWrong(clientpackDir);
             Blacklist blacklist = Blacklist.of(blacklistPatterns());
             storeDir = gameDir.resolve(STORE_SUBDIR);
-            // 哈希缓存：整合包上万文件时，不缓存就要每 rescanIntervalSeconds 重读全部内容。
-            // 大包（实测 1.9 GB / 25k 文件）一轮全量哈希要几十秒，永远追不上扫描间隔。
+            // 哈希缓存：整合包上万文件时，不缓存就要每轮重读全部内容。
+            // 手动发布同样受益——服主连着按两次，第二次只比对 mtime/size 就能秒回。
             hashCache = new com.ftysync.core.HashCache(storeDir.resolve("hash-cache.json"));
             ContentScanner scanner = new ContentScanner(gameDir, clientpackDir, blacklist,
                     ownJarNames(gameDir), hashCache);
@@ -114,30 +123,82 @@ public final class ServerSyncRuntime {
             return;
         }
 
-        int interval = Math.max(2, ModConfig.SERVER.rescanIntervalSeconds.get());
-        scheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
+        // 单线程：发布是磁盘密集型，并发没有意义，串行还能天然避免两轮扫描互相打架。
+        publishExecutor = Executors.newSingleThreadExecutor(runnable -> {
             Thread thread = new Thread(runnable, "ftyupater-publisher");
             thread.setDaemon(true);
             return thread;
         });
-        scheduler.scheduleWithFixedDelay(ServerSyncRuntime::publishOnce, 0, interval, TimeUnit.SECONDS);
+
+        if (ModConfig.SERVER.publishOnStartup.get()) {
+            // 启动时发布一次，保证新服务器开箱就有清单可拉；这不是「周期性检查」，
+            // 只是让 /api/v1/pack 在服主还没敲指令前不至于空着。
+            publishExecutor.submit(ServerSyncRuntime::publishNow);
+        } else {
+            FTYUpater.LOGGER.info(
+                    "FTYUpater 未在启动时发布（publishOnStartup=false）。"
+                            + "放好文件后用 /ftyupater publish 发布。");
+        }
     }
 
-    private static void publishOnce() {
-        PackPublisher current = publisher;
-        if (current == null) {
+    /**
+     * 立即扫描并发布，阻塞直到完成。返回的结果可以直接拿去拼给服主的文案。
+     *
+     * <p>调用方应当从后台线程调（指令层已经这么做），不要占着服务器主线程等磁盘。</p>
+     */
+    public static PublishReport publishNow() {
+        if (!PUBLISHING.compareAndSet(false, true)) {
+            return PublishReport.failure("已有一轮发布在进行中，等它结束再试", 0);
+        }
+        long startedAt = System.nanoTime();
+        try {
+            PackPublisher current = publisher;
+            if (current == null) {
+                return PublishReport.failure("同步服务没有启动（server.enabled=false 或端口被占用）", elapsedMs(startedAt));
+            }
+            PackPublisher.PublishResult result = current.publish();
+            saveHashCache();
+            PublishReport report = PublishReport.success(
+                    result.newGeneration(),
+                    result.manifest().generation(),
+                    result.manifest().size(),
+                    result.manifest().bundles().size(),
+                    elapsedMs(startedAt));
+            FTYUpater.LOGGER.info("FTYUpater {}", report.oneLine());
+            return report;
+        } catch (IOException | RuntimeException e) {
+            FTYUpater.LOGGER.warn("FTYUpater 扫描/发布失败: {}", e.toString());
+            return PublishReport.failure(e.toString(), elapsedMs(startedAt));
+        } finally {
+            PUBLISHING.set(false);
+        }
+    }
+
+    /** 后台发布，完成后把结果交给回调。回调运行在发布线程上，调用方自己切回主线程。 */
+    public static void publishAsync(Consumer<PublishReport> callback) {
+        ExecutorService executor = publishExecutor;
+        if (executor == null || !running) {
+            callback.accept(PublishReport.failure("同步服务没有启动（server.enabled=false 或端口被占用）", 0));
             return;
         }
-        try {
-            PackPublisher.PublishResult result = current.publish();
-            if (result.newGeneration()) {
-                FTYUpater.LOGGER.info("FTYUpater 已发布新代际 {}（{} 个文件）",
-                        result.manifest().generation(), result.manifest().size());
+        executor.submit(() -> {
+            PublishReport report;
+            try {
+                report = publishNow();
+            } catch (RuntimeException e) {
+                report = PublishReport.failure(e.toString(), 0);
             }
-            saveHashCache();
-        } catch (IOException | RuntimeException e) {
-            FTYUpater.LOGGER.warn("FTYUpater 扫描/发布失败，将在下个周期重试: {}", e.toString());
-        }
+            callback.accept(report);
+        });
+    }
+
+    /** 是否正在发布中，给指令层判重用。 */
+    public static boolean isPublishing() {
+        return PUBLISHING.get();
+    }
+
+    private static long elapsedMs(long startedAtNanos) {
+        return (System.nanoTime() - startedAtNanos) / 1_000_000L;
     }
 
     /**
@@ -195,9 +256,9 @@ public final class ServerSyncRuntime {
     public static synchronized void stop() {
         running = false;
         com.ftysync.client.SyncAdvert.clear();
-        if (scheduler != null) {
-            scheduler.shutdownNow();
-            scheduler = null;
+        if (publishExecutor != null) {
+            publishExecutor.shutdownNow();
+            publishExecutor = null;
         }
         if (http != null) {
             http.stop();
@@ -223,6 +284,17 @@ public final class ServerSyncRuntime {
             bind = "127.0.0.1";
         }
         return "http://" + bind + ":" + current.port() + "/api/v1";
+    }
+
+    /** 给 {@code /ftyupater status} 用的一句话现状。 */
+    public static String statusLine() {
+        if (!running) {
+            return "同步服务未运行（server.enabled=false 或启动失败，详见服务器日志）。";
+        }
+        String publishing = isPublishing() ? "（正在发布中）" : "";
+        return "同步服务运行中" + publishing + "：" + httpUrl()
+                + "\n  · 发布由 /ftyupater publish 手动触发"
+                + "\n  · 状态目录：" + storeDir;
     }
 
     /**

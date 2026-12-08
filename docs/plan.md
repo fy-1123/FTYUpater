@@ -57,14 +57,14 @@
 - [x] 清单生成：实际由 `server/PackPublisher` 完成（原计划的 `server/ManifestBuilder` 合并进来，减少一层无意义抽象）
 - [x] `server/HttpSyncServer`：`/api/v1/health|pack|generations|files/<sha>`
 - [ ] `server/SyncAdvertise`：**延后到 M4**（原因：v1 的 Forge `SimpleChannel` 协议版本是 int，放不了字符串；改用 `IExtensionPoint.DisplayTest` 的 suppliedVersion 携带 `v2|<baseUrl>`，需在 M4 实测）
-- [x] 服务端配置：`enabled`、`httpPort`、`bindAddress`、`clientpackFolder`、`retainGenerations`、`rescanIntervalSeconds`、`blacklist`、`packId`（v1 的 `publicSyncUrl`/`advertiseSyncSource` 暂时保留键但 v2 未使用，M6 清理）
-- [x] 内容变化监听：`ServerSyncRuntime` 单线程调度器（`ftyupater-publisher`）每 `rescanIntervalSeconds`（默认 10s）扫描，内容哈希不变则不开新代际
+- [x] 服务端配置：`enabled`、`httpPort`、`bindAddress`、`clientpackFolder`、`retainGenerations`、`publishOnStartup`、`blacklist`、`packId`（v1 的 `publicSyncUrl`/`advertiseSyncSource` 暂时保留键但 v2 未使用，M6 清理）
+- [x] 内容更新触发（2026-12-08 改）：**只由管理员指令 `/ftyupater publish` 手动触发**，不再周期扫描；`publishOnStartup` 默认 `false`，连启动时也不扫。内容哈希不变则不开新代际
 - [x] Forge 接线：`FTYUpater` 在 `ServerStartingEvent` 启动 `ServerSyncRuntime`、`ServerStoppingEvent` 停止；配置修改需重启（去掉了 v1 的 tick 热重载）
 
 验收（2026-10-21 全部实测通过）：
 
 - [x] `runServer` 单机启动；`/api/v1/health` 与 `/api/v1/pack` 返回合法 JSON
-- [x] 往服务器 `mods/` 放一个 jar → 10s 内新代际 `20261021-143714-33193e5a`，`/api/v1/generations` 出现历史并可用 `?generation=<旧代>` 取回旧清单（回退能力验证）
+- [x] 往服务器 `mods/` 放一个 jar → 自动扫描时代 10s 内出新代际 `20261021-143714-33193e5a`（2.1.1 起改为 `/ftyupater publish` 立即触发），`/api/v1/generations` 出现历史并可用 `?generation=<旧代>` 取回旧清单（回退能力验证）
 - [x] 黑名单：`blacklist=["mods/server-only.jar"]` 后该文件不出现在清单（7 → 6 个文件）
 - [x] FTYUpater 自身 jar（run/mods/ftyupater-copy.jar）不出现
 - [ ] 服务器列表 ping 广告：随 M4 一起做

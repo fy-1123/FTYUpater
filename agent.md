@@ -13,7 +13,7 @@ FTYUpater 是一个 **Minecraft Forge 1.20.1** 的服务器模组包同步模组
 - 玩家进服前自动检查、一键同步，保证「服务器要什么，客户端就有什么」；
 - 支持客户端专属内容（config / mods / 资源包 / 光影包）、可选模组、版本回退、多余文件清理。
 
-- 当前：**v2 重构进行中**（M1/M2/M3/M4 完成；2026-11-06 已删除整条 v1 链路、进服检查界面按原版控件重写并自适应窗口；下一步 M5 = 版本回退 + ApplyHelper；详见 `HANDOVER.md`、`docs/plan.md`）
+- 当前：**v2 重构进行中**（M1/M2/M3/M4 完成；2026-11-06 已删除整条 v1 链路、进服检查界面按原版控件重写并自适应窗口；2026-12-08 v2.1.1 取消周期自动扫描、内容发布改由 `/ftyupater publish` 手动触发；下一步 M5 = 版本回退 + ApplyHelper；详见 `HANDOVER.md`、`docs/plan.md`）
 - **v1 已不存在**：19 个 v1 类移入项目根 `.trash-v1-20261106/`（可恢复），主菜单不再有 FTYUpater 入口。不要再按旧文档去找 `SyncManager` / `SyncScreen` / `PreJoinGuard` 等类（ADR-018）。
 - 技术栈：Java 17 字节码、Forge 47.x、Gradle 8.8（wrapper）、Mixin、JDK 自带 HttpServer
 - 许可证：MIT
