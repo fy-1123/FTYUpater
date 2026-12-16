@@ -239,3 +239,25 @@
   - 服主必须记得改完文件就敲一次 `/ftyupater publish`，否则客户端仍拉旧清单。README 与配置注释里都写明了这一点。
   - `rescanIntervalSeconds` 从配置里消失；旧 toml 残留该行会被 Forge 忽略，不报错。
   - 未来若要恢复「可选自动扫描」，应做成显式的 `autoPublishIntervalSeconds`（0 = 关闭），而不是恢复默认开启的周期扫描。
+
+## ADR-025 配置改由 `/ftyupater reload` 显式重载；地址一律先规整再拼 URL
+
+- 状态：已采纳（2026-12-16，v2.1.2，用户要求「添加配置手动热重载，修复一下有时候ipv6或者不存在的地址还是什么什么会导致崩溃」）
+- 背景：
+  1. **配置**：Forge 1.20.1 自己就用 `FileWatcher` 盯着 `config/*.toml`，文件一改，`ConfigFileTypeHandler$ConfigWatcher` 就 `load()` → `afterReload()`（清掉所有 `ConfigValue` 缓存）→ 发 `ModConfigEvent.Reloading`。也就是说「读盘」这一层早就有了。缺的是另一件事：`ServerSyncRuntime` 的 HTTP 监听、扫描器、发布器都是在 `start()` 那一刻按当时的 `httpPort` / `bindAddress` / `clientpackFolder` 建出来的，配置值变了它们不会跟着变——服主改完端口重启服务器才发现「好像没生效」，或者更常见的是改完就去敲 `publish`，结果客户端连的还是旧端口。
+  2. **地址**：实测（JDK 21）确认了三类静默失效——`new InetSocketAddress("", port)` 把空串当本机；`URI.create("http://::1:8081")` **不报错**但 `getHost()` 返回 `null`；`HttpServer.create` 对不可解析主机名抛 `SocketException: Unresolved address`（不是 `BindException`，原来那条「端口占用」提示兜不住），对不属于本机的地址抛 `BindException: Cannot assign requested address`（同一异常类，修法完全不同）。再加上 `ServerAddress.parseString` 对畸形串返回 `INVALID`（主机名是硬编码的 `server.invalid`）而不抛异常，客户端会拿这个假域名去 DNS，白等几秒。
+- 决策：
+  1. 新增 `/ftyupater reload`（权限等级 2），走 `ServerSyncRuntime.reloadNow()`：先 `ServerConfigSnapshot.capture()` 与 `activeConfig` 比对，**只有「重建运行时才有意义」的键变了才重建**（`enabled` / `httpPort` / `bindAddress` / `clientpackFolder` / `advertiseSyncSource` / `publicSyncUrl`）。`blacklist`、`packId`、`retainGenerations` 不在快照里——它们在下一次 `publish` 时自然被读到，不值得为它们断一次服务。
+  2. 同时监听 `ModConfigEvent.Reloading`（挂 **MOD 总线**，它是 `IModBusEvent`），只处理 `Type.COMMON` 且 `getFileName()` 是 `ftyupater-server.toml` 的那一个，走同一条 `onServerConfigChanged()`。这样「服主自己存盘」和「敲指令」两条路行为一致。用 `serverActive` 挡住客户端加载 COMMON 配置时误起 HTTP 服务的情况；`PUBLISHING` 为真时只记日志不动手，免得把正在进行的发布打断。
+  3. 新增 `core/Addresses` 作为**唯一**的地址规整入口：`stripBrackets`（`[::1] → ::1`）、`hostForUrl`（IPv6 补方括号）、`baseUrl`、`normalizeBaseUrl`（补 `http://`、补方括号、校验 scheme 与 host）。`HttpSyncServer` 的 bind、`ServerSyncRuntime.httpUrl()`、`SyncAdvert.detectLocalUrl`/`setSource` 全部改走它。
+  4. **分不清的 IPv6 一律拒绝，不猜**。`http://::1:8081` 既可能是「地址 `::1` 的 8081 端口」，也可能是「地址 `::1:8081`」——`normalizeBaseUrl` 返回空并让调用方报错，而不是挑一个解释。猜错会让客户端连到完全不相干的地方，比「请把地址写清楚」难查得多。判据：末段非数字 → 是地址；末段是数字但冒号前缀以 `:` 结尾（`::1`、`2001:db8::1`）→ 那个数字属于地址；只有一个冒号 → 主机:端口；其余 → 拒绝。
+  5. 新增 `core/BindFailure` 把监听失败分成 `PORT_IN_USE` / `CANNOT_ASSIGN` / `UNRESOLVED` / `PERMISSION` / `OTHER`，各给对应的修法（`netstat -ano | findstr :<port>` / 换 `bindAddress` / 换 1024 以上端口）。`ServerSyncRuntime.start()` 的 catch 从 `BindException` 放宽到 `IOException | RuntimeException`，并记 `lastFailure` 供 `/ftyupater status` 显示。
+  6. 客户端侧：`SyncAdvert.setSource` 由 `void` 改 `boolean`，非法地址不再静默回退——`ServerSyncRuntime` 会打 warn 说明「对外公布的同步地址不可用」；`detectLocalUrl` 优先 IPv4，没有才退到非链路本地的 IPv6（链路本地带 zone id，拼进 URL 要转义，跨机基本用不了）。
+  7. `ConnectScreenMixin` 在 `address == null || data == null` 时**不拦截**（原版路径自己会 NPE，但那是原版的事；插一手再传回去就成了「模组搞坏的」，而且 `ci.cancel()` 已生效，玩家连补救机会都没有）；构造界面用 `try { ... } catch (Throwable)` 兜住，失败就放行原版连接。
+  8. `JoinProbe` 在 `parseString` 后用 `ServerAddress.isValidAddress` 判一次，畸形地址直接跳过探测。
+- 理由：把「值」与「运行时」的关系显式化。Forge 负责让值最新，我们负责让运行时跟上，两者用同一份快照比对来判断「要不要动手」。地址这边则是把「猜」换成「拒绝 + 说清楚」——所有这几类失败的症状都是「连不上」，但修法毫无重叠，静默降级只会让服主在错误的方向上查很久。
+- 后果：
+  - 重建时 HTTP 监听会短暂断开（毫秒级），正在下载的客户端会重试。
+  - `bindAddress` 写错时日志会明确说「无法解析监听地址 X」或「本机没有地址 X」，而不是只打一句「启动失败」。
+  - 裸 IPv6 加端口的写法（`http://::1:8081`）现在会被拒绝，服主必须补上方括号。这是有意的取舍：能自动判出来的（漏 `http://`、`http://::1` 这种明显是地址的）都自动修，判不出来的一律要求写清楚。
+  - 单测新增 37 项（`Addresses` 12 / `BindFailure` 9 / `ReloadReport` 8 / `ServerConfigSnapshot` 8），全量 **379 方法 / 378 过 / 1 skip / 42 XML**。

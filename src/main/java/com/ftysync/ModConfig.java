@@ -46,9 +46,15 @@ public final class ModConfig {
             b.push("server");
             enabled = b.comment("是否启动内置的 HTTP 同步服务。")
                     .define("enabled", true);
-            httpPort = b.comment("同步服务的 TCP 端口。")
+            httpPort = b.comment("同步服务的 TCP 端口。改了之后用 /ftyupater reload 生效，不必重启服务器。")
                     .defineInRange("httpPort", 8081, 1, 65535);
-            bindAddress = b.comment("监听地址。填 0.0.0.0 表示所有网卡（局域网可访问）。")
+            bindAddress = b.comment(
+                    "监听地址。填 0.0.0.0 表示所有网卡（局域网可访问）。\n"
+                            + "只能填本机的 IP 或主机名——填域名、别的机器的 IP 都会启动失败。\n"
+                            + "  · 所有网卡（IPv4）：0.0.0.0     · 仅本机：127.0.0.1\n"
+                            + "  · 所有网卡（IPv6）：::          · 仅本机（IPv6）：::1\n"
+                            + "不要在这里写方括号——[::1] 是 URL 里的写法，这里填 ::1。\n"
+                            + "改了之后用 /ftyupater reload 生效。")
                     .define("bindAddress", "0.0.0.0");
             advertiseSyncSource = b.comment(
                     "进服时是否告诉客户端本服的同步源地址（用于自动检查、以及填写客户端空着的 syncUrl）。\n"
@@ -56,7 +62,11 @@ public final class ModConfig {
                     .define("advertiseSyncSource", true);
             publicSyncUrl = b.comment(
                     "下发给客户端的公网基地址，例如 'http://mc.example.com:8081'。\n"
-                            + "留空则按 httpPort 与客户端连进来的地址自动推导。")
+                            + "留空则按 httpPort 与客户端连进来的地址自动推导。\n"
+                            + "IPv6 地址必须带方括号：http://[2001:db8::1]:8081 ——\n"
+                            + "写成 http://2001:db8::1:8081 会被拒绝，因为那种串既可能是\n"
+                            + "「地址 2001:db8::1 的 8081 端口」，也可能是「地址 2001:db8::1:8081」，\n"
+                            + "猜错会让玩家连到完全不相干的地方。")
                     .define("publicSyncUrl", "");
             clientpackFolder = b.comment(
                     "存放「仅客户端文件」的目录。**这个目录本身不出现在客户端路径里**——\n"
@@ -66,7 +76,8 @@ public final class ModConfig {
                             + "所以不要在目录名里写 mods/config——写 clientpackFolder = \"ftyupater/mods\"\n"
                             + "会让里面的文件全部落到客户端游戏根目录，而不是 mods/。\n"
                             + "这里找到的文件一律按「可选」发布，玩家可以逐个不要；\n"
-                            + "与服务器 mods 目录同路径的文件，一律以服务器目录为准。")
+                            + "与服务器 mods 目录同路径的文件，一律以服务器目录为准。\n"
+                            + "改了目录位置用 /ftyupater reload 生效（只改里面的文件不用）。")
                     .define("clientpackFolder", "clientpack");
             retainGenerations = b.comment(
                     "保留多少代已发布内容用于一键回退（1-20）。")

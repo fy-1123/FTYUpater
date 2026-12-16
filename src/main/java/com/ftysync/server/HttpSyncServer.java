@@ -58,13 +58,31 @@ public final class HttpSyncServer {
         this.modVersion = modVersion;
     }
 
+    /**
+     * 启动监听。
+     *
+     * <p>地址先经过 {@link com.ftysync.core.Addresses#stripBrackets(String)}：配置里
+     * 写成 {@code [::1]} 与 {@code ::1} 都认——两种写法玩家都会用，只认一种就是找骂。</p>
+     *
+     * <p>解析不出来时抛 {@link java.net.UnknownHostException} 而不是让它悄悄落到
+     * {@code localhost}：空串在 {@link InetSocketAddress} 里会被当成「本机」，
+     * 服主以为开了公网、实际只听了回环，这种问题查起来最费时间。</p>
+     */
     public void start() throws IOException {
         if (server != null) {
             throw new IllegalStateException("HTTP 服务已启动");
         }
-        InetSocketAddress address = bindAddress == null || bindAddress.isBlank()
-                ? new InetSocketAddress(port)
-                : new InetSocketAddress(bindAddress, port);
+        String host = com.ftysync.core.Addresses.stripBrackets(bindAddress);
+        InetSocketAddress address;
+        if (host == null || host.isBlank()) {
+            address = new InetSocketAddress(port);
+        } else {
+            address = new InetSocketAddress(host, port);
+            if (address.isUnresolved()) {
+                throw new java.net.UnknownHostException(
+                        "无法解析监听地址 " + host + "（server.bindAddress）");
+            }
+        }
         server = HttpServer.create(address, 0);
         executor = Executors.newFixedThreadPool(4, runnable -> {
             Thread thread = new Thread(runnable, "ftyupater-http");

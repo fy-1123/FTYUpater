@@ -211,7 +211,8 @@ public final class TrashScreen extends Screen {
     }
 
     private void closeToParent() {
-        minecraft.setScreen(parent);
+        // 同 RollbackScreen：parent 为 null 时别把玩家丢回标题画面还以为是误触。
+        minecraft.setScreen(parent == null ? new net.minecraft.client.gui.screens.TitleScreen() : parent);
     }
 
     @Override

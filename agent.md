@@ -13,7 +13,7 @@ FTYUpater 是一个 **Minecraft Forge 1.20.1** 的服务器模组包同步模组
 - 玩家进服前自动检查、一键同步，保证「服务器要什么，客户端就有什么」；
 - 支持客户端专属内容（config / mods / 资源包 / 光影包）、可选模组、版本回退、多余文件清理。
 
-- 当前：**v2 重构进行中**（M1/M2/M3/M4 完成；2026-11-06 已删除整条 v1 链路、进服检查界面按原版控件重写并自适应窗口；2026-12-08 v2.1.1 取消周期自动扫描、内容发布改由 `/ftyupater publish` 手动触发；下一步 M5 = 版本回退 + ApplyHelper；详见 `HANDOVER.md`、`docs/plan.md`）
+- 当前：**v2 重构进行中**（M1/M2/M3/M4 完成；2026-11-06 已删除整条 v1 链路、进服检查界面按原版控件重写并自适应窗口；2026-12-08 v2.1.1 取消周期自动扫描、内容发布改由 `/ftyupater publish` 手动触发；2026-12-16 v2.1.2 配置改由 `/ftyupater reload` 显式重载、地址一律先规整再拼 URL（IPv6 必须带方括号，分不清的裸 IPv6 拒绝而非猜）；下一步 M5 = 版本回退 + ApplyHelper；详见 `HANDOVER.md`、`docs/plan.md`）
 - **v1 已不存在**：19 个 v1 类移入项目根 `.trash-v1-20261106/`（可恢复），主菜单不再有 FTYUpater 入口。不要再按旧文档去找 `SyncManager` / `SyncScreen` / `PreJoinGuard` 等类（ADR-018）。
 - 技术栈：Java 17 字节码、Forge 47.x、Gradle 8.8（wrapper）、Mixin、JDK 自带 HttpServer
 - 许可证：MIT
@@ -44,7 +44,7 @@ FTYUpater 是一个 **Minecraft Forge 1.20.1** 的服务器模组包同步模组
 
 | 目的 | 命令 | 说明 |
 | --- | --- | --- |
-| 逻辑正确性 | `.\gradlew.bat test` | 纯 JVM 单元测试，不启动游戏（**当前 336 个方法 / 335 过 / 1 skip**） |
+| 逻辑正确性 | `.\gradlew.bat test` | 纯 JVM 单元测试，不启动游戏（**当前 379 个方法 / 378 过 / 1 skip**） |
 | 同步场景 | `.\gradlew.bat test --tests "com.ftysync.client.SyncScenarioTest"` | 13 项端到端（进程内 HttpSyncServer），见 `docs/status-matrix.md` §G |
 | 回退 / 回收站 / 迁移 | `.\gradlew.bat test --tests "com.ftysync.client.Rollback*" --tests "com.ftysync.client.TrashBrowserTest" --tests "com.ftysync.client.V1MigrationTest"` | 56 项（Planner 13 / Service 9 / Detect 11 / Trash 13 / V1 10） |
 | ApplyHelper | `.\gradlew.bat test --tests "com.ftysync.helper.*"` | 36 项（MiniJson 17 / PendingApplier 19） |

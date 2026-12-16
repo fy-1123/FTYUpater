@@ -100,3 +100,21 @@
   5. 抽出 `core/PublishReport` 统一发布文案，配 6 项单测（含「内容没变时不能说已发布新代际」）。
 - 版本号：`2.1.0` → `2.1.1`（补丁级：没有协议变更，清单格式、HTTP 接口、配置语义都没动，只是触发方式变了）。
 - 兼容性说明：本改动纯服务端。2.1.0 的客户端连 2.1.1 的服务端，走的还是同一套 `/api/v1`，照常同步。
+
+### 6.5 第六轮（2026-12-16）：配置手动热重载 + 地址健壮性
+
+用户原话：「添加配置手动热重载，修复一下有时候ipv6或者不存在的地址还是什么什么会导致崩溃」。
+
+- 需求解读：两件事，但共同点都是「不该让服主/玩家面对一个说不清原因的失败」。
+  1. **热重载**——不是「重新读文件」（Forge 自己盯着 toml，值随时最新），而是「让运行时跟上新值」。
+  2. **地址**——不是单一 bug，是一族静默失效：空串被当本机、裸 IPv6 拼 URL 后 `getHost()` 返回 null、不可解析主机抛的不是 `BindException`、`ServerAddress.parseString` 对畸形串返回硬编码假域名。
+- 执行（实测先行，全部有 JDK 21 上的验证）：
+  1. `javap` 确认 `ConfigTracker`/`ModConfig`/`IConfigSpec`/`ConfigFileTypeHandler$ConfigWatcher` 的签名与行为，确认「Forge 已内建文件监听」这一前提。
+  2. 跑 `/tmp/netprobe/P.java`、`Q.java` 实测 `InetSocketAddress` 与 `URI` 对 IPv6/空串/畸形串的具体行为——这一步推翻了好几个「想当然」。
+  3. 新增 `core/Addresses`、`core/BindFailure`、`core/ReloadReport`、`core/ServerConfigSnapshot`，全部纯 JVM、零 MC 依赖，各配单测（37 项）。
+  4. 服务端：`HttpSyncServer.start()` 先剥方括号再建地址、`isUnresolved()` 时抛 `UnknownHostException`；`ServerSyncRuntime.start()` 的 catch 放宽并用 `BindFailure` 分类，记 `lastFailure`；新增 `reloadNow()` 与 `onServerConfigChanged()`，`/ftyupater reload` 与 `ModConfigEvent.Reloading` 共用。
+  5. 客户端：`SyncAdvert.setSource` 改返回 `boolean` 且记 `lastRejection()`；`detectLocalUrl` 支持 IPv6 并补方括号；`JoinProbe` 判 `isValidAddress`；`ConnectScreenMixin` 空值不拦截 + **先构造成功再 cancel**；`JoinCheckScreen`/`RollbackScreen`/`TrashScreen` 补空值兜底。
+- 一个关键取舍：**分不清的裸 IPv6 一律拒绝，不猜**。`http://::1:8081` 既可能是「地址 `::1` 的 8081 端口」，也可能是「地址 `::1:8081`」——两种解释都合法，猜错会让玩家连到完全不相干的地方。判据写进 `Addresses.bracketAuthority` 的 Javadoc 与单测。
+- 过程中自己写错的三处测试（断言与实现不一致）全部按「实现是对的、测试写错了」修正，而不是反过来改实现去迁就测试。
+- 版本号：`2.1.1` → `2.1.2`（补丁级：协议 `schema` 仍是 2，HTTP 接口未变，只新增 `/ftyupater reload` 指令与配置校验）。
+- 兼容性说明：本改动纯服务端 + 客户端健壮性。旧客户端的 `/api/v1` 调用路径完全不变；`bindAddress` 若原本写的是裸 IPv6 加端口那种「以前勉强能跑」的值，现在会被明确拒绝——这是有意的行为收紧，README 与配置注释都已写明正确写法。

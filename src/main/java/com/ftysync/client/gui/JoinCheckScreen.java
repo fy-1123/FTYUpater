@@ -359,6 +359,16 @@ public final class JoinCheckScreen extends Screen {
         if (sourceUrl != null) {
             rememberSource(sourceUrl);
         }
+        // address / serverData 有一个是 null 就别硬连：ConnectScreen.startConnecting 对 null
+        // 会直接 NPE，客户端当场崩在界面上。这种情况只可能出现在地址被解析坏的场合
+        // （比如玩家在服务器列表里填了一串畸形地址），退回上一界面让他改比崩溃好得多。
+        if (address == null || serverData == null) {
+            this.statusLine = "这个服务器地址没法直接连接，请回到服务器列表重新填写";
+            this.reportLine = "";
+            this.reportOk = false;
+            rebuildWidgets();
+            return;
+        }
         JoinBypass.next();
         ConnectScreen.startConnecting(parent == null ? new TitleScreen() : parent, minecraft, address, serverData, false);
     }

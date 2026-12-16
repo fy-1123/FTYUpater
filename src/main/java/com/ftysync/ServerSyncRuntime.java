@@ -1,7 +1,11 @@
 package com.ftysync;
 
+import com.ftysync.core.Addresses;
+import com.ftysync.core.BindFailure;
 import com.ftysync.core.Blacklist;
 import com.ftysync.core.PublishReport;
+import com.ftysync.core.ReloadReport;
+import com.ftysync.core.ServerConfigSnapshot;
 import com.ftysync.server.ContentScanner;
 import com.ftysync.server.ContentStore;
 import com.ftysync.server.FilePackRepository;
@@ -54,11 +58,35 @@ public final class ServerSyncRuntime {
     /** 同一时刻只允许一轮发布：两轮并发扫描会互相覆盖对象存储与 journal。 */
     private static final AtomicBoolean PUBLISHING = new AtomicBoolean();
 
+    /**
+     * 上一次「实际生效」的配置快照。
+     *
+     * <p>Forge 自己盯着配置文件，{@code ModConfig} 里的值随时是最新的；我们真正需要知道的是
+     * 「当前跑着的这套运行时是按哪份配置建的」。没有这个对照，就没法判断一次 reload
+     * 到底该不该断服务重来。</p>
+     */
+    private static volatile ServerConfigSnapshot activeConfig;
+
+    /** 最近一次启动失败的原因（给 /ftyupater status 显示），成功启动时清空。 */
+    private static volatile String lastFailure = "";
+
+    /**
+     * 服务器是否正在运行（从 {@code ServerStartingEvent} 到 {@code ServerStoppingEvent}）。
+     *
+     * <p>这个标志与 {@link #running} 不同：{@code running} 说的是「同步服务起来了没有」，
+     * 它可能是 false（配置禁用、端口被占）；而这里说的是「现在是不是一个真在跑的服务器」。
+     * 配置文件热重载要靠它判断该不该动手——{@code ftyupater-server.toml} 注册成 COMMON 类型，
+     * 客户端也会加载它，单机客户端改了这个文件同样会触发 Reloading 事件。
+     * 没有这道闸，玩家在自己电脑上改一行配置就会莫名其妙起一个 HTTP 服务。</p>
+     */
+    private static volatile boolean serverActive;
+
     private ServerSyncRuntime() {
     }
 
     public static synchronized void start() {
         stop();
+        serverActive = true;
         if (!ModConfig.SERVER.enabled.get()) {
             FTYUpater.LOGGER.info("FTYUpater v2 同步服务端已在配置中禁用（server.enabled=false）。");
             return;
@@ -89,20 +117,21 @@ public final class ServerSyncRuntime {
             registerModArtifact(store);
             try {
                 http.start();
-            } catch (java.net.BindException e) {
-                // 端口占用是最常见的启动失败原因，必须说清是哪个端口、怎么查、怎么改，
-                // 否则只剩一行 BindException 栈，服主无从下手。
+            } catch (java.io.IOException | RuntimeException e) {
+                // 监听失败的原因不止「端口被占用」一种，而且修法各不相同：
+                // 地址不属于本机要改 bindAddress，端口太小要换端口，主机名解析不出来要改写法。
+                // 只报一句 BindException 栈，服主根本无从下手。
+                BindFailure failure = BindFailure.classify(bind, port, e);
                 FTYUpater.LOGGER.error(
-                        "FTYUpater 同步服务无法监听 {}:{} —— 端口已被占用。"
-                                + "\n  · 查占用者：netstat -ano | findstr :{}"
-                                + "\n  · 换端口：config/ftyupater-server.toml 里的 server.httpPort"
-                                + "\n  · 或关掉同步：server.enabled = false"
-                                + "\n  游戏本身不受影响，只是客户端拉不到清单。",
-                        bind, port, port);
+                        "FTYUpater 同步服务启动失败：{}\n  （游戏本身不受影响，只是客户端拉不到清单。）",
+                        failure.describe());
+                lastFailure = failure.summary();
                 stop();
                 return;
             }
             running = true;
+            lastFailure = "";
+            activeConfig = ServerConfigSnapshot.capture();
             FTYUpater.LOGGER.info("FTYUpater v2 同步服务端已启动: {}（状态目录 {}）", httpUrl(), storeDir);
             if (ModConfig.SERVER.advertiseSyncSource.get()) {
                 String advertised = ModConfig.SERVER.publicSyncUrl.get();
@@ -113,7 +142,13 @@ public final class ServerSyncRuntime {
                                 "FTYUpater 无法自动探测局域网地址，请在 server.publicSyncUrl 里手动填写同步地址。");
                     }
                 }
-                com.ftysync.client.SyncAdvert.setSource(advertised);
+                if (advertised != null && !com.ftysync.client.SyncAdvert.setSource(advertised)) {
+                    // 静默降级最坑：服主以为广告发出去了，客户端却都只看到「没有同步地址」
+                    FTYUpater.LOGGER.warn(
+                            "FTYUpater 对外公布的同步地址不可用（{}），客户端将看不到同步源。"
+                                    + "\n  请检查 server.publicSyncUrl。IPv6 地址要写成 http://[地址]:端口。",
+                            com.ftysync.client.SyncAdvert.lastRejection());
+                }
             } else {
                 com.ftysync.client.SyncAdvert.clear();
             }
@@ -197,6 +232,128 @@ public final class ServerSyncRuntime {
         return PUBLISHING.get();
     }
 
+    /**
+     * 按当前配置文件重建运行时。这是「手动热重载」的落点。
+     *
+     * <p>为什么不能只让 Forge 重新读值就完事：Forge 确实盯着配置文件，{@code ModConfig}
+     * 里的值也随时是最新的，但真正跑着的这套东西——HTTP 监听、扫描器、发布器——
+     * 都是启动时按当时的配置建出来的对象。端口从 8081 改成 8082 之后，光把值读新没有用，
+     * 老监听还在 8081 上；{@code clientpackFolder} 换了，扫描器还指着老目录。
+     * 所以这里必须整段 {@link #stop()} 再 {@link #start()}。</p>
+     *
+     * <p>先比快照再动手：配置没变就不折腾。断一次服务意味着客户端在这一瞬间连不上，
+     * 为了一个没改的键去做这件事毫无意义。</p>
+     *
+     * <p>会碰磁盘和网络，调用方应当从后台线程调。</p>
+     */
+    public static ReloadReport reloadNow() {
+        ServerConfigSnapshot before = activeConfig;
+        ServerConfigSnapshot after;
+        try {
+            after = ServerConfigSnapshot.capture();
+        } catch (RuntimeException e) {
+            // 配置值读不出来（文件正在被写坏、键类型不对）——这时候重启只会更糟
+            return ReloadReport.failure("读取配置失败：" + e);
+        }
+        if (before != null && before.sameAs(after)) {
+            return ReloadReport.unchanged(running);
+        }
+        java.util.List<String> changes = after.differences(before);
+        try {
+            start();
+        } catch (RuntimeException e) {
+            // start() 内部已经把失败原因写进 lastFailure 并停好了，这里只补一条给指令层的回报
+            return ReloadReport.failure("重建同步服务失败：" + e);
+        }
+        if (!running) {
+            String why = lastFailure.isEmpty() ? "同步服务没有起来，详见服务器日志。" : lastFailure;
+            return ReloadReport.failure(why);
+        }
+        return ReloadReport.restarted(true, changes);
+    }
+
+    /** 后台重载，完成后把结果交给回调。回调运行在重载线程上，调用方自己切回主线程。 */
+    /**
+     * 后台重载，完成后把结果交给回调。回调运行在重载线程上，调用方自己切回主线程。
+     *
+     * <p>这里刻意<b>不用</b> {@code publishExecutor}：重载本身会调 {@link #start()}，
+     * 而 {@code start()} 第一句就是 {@link #stop()}——它会把 {@code publishExecutor}
+     * {@code shutdownNow()} 掉，也就是把正在跑这个任务的线程中断。在被打断的线程上
+     * 继续做文件操作有踩 {@code ClosedByInterruptException} 的风险，所以每次重载都开一个
+     * 独立的短命线程，跑完就关。重载是手动的、极少发生，这点开销无所谓。</p>
+     */
+    public static void reloadAsync(Consumer<ReloadReport> callback) {
+        ExecutorService executor = java.util.concurrent.Executors.newSingleThreadExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "ftyupater-reload");
+            thread.setDaemon(true);
+            return thread;
+        });
+        executor.submit(() -> {
+            ReloadReport report;
+            try {
+                report = reloadNow();
+            } catch (RuntimeException e) {
+                report = ReloadReport.failure(e.toString());
+            } finally {
+                executor.shutdown();
+            }
+            callback.accept(report);
+        });
+    }
+
+    /** 当前实际生效的配置快照；没起来时为 null。 */
+    public static ServerConfigSnapshot activeConfig() {
+        return activeConfig;
+    }
+
+    /**
+     * 配置文件在磁盘上被改动后由 Forge 的事件调用。
+     *
+     * <p>这里要挡住三种不该动手的情况：</p>
+     * <ol>
+     *   <li>服务器根本没在跑（客户端也加载 COMMON 配置，玩家改自己的文件不该起服务）；</li>
+     *   <li>正在发布中——重建会把 {@code publisher} 置空，正在跑的那一轮会炸在半路；</li>
+     *   <li>配置内容其实没变（很多编辑器存盘会改 mtime，Forge 照样发事件）。</li>
+     * </ol>
+     *
+     * <p>通过之后丢到后台线程重建，绝不占服务器主线程。</p>
+     */
+    public static void onServerConfigChanged() {
+        if (!serverActive) {
+            return;
+        }
+        if (PUBLISHING.get()) {
+            FTYUpater.LOGGER.info(
+                    "FTYUpater 检测到配置文件变化，但正在发布中，等这轮发布结束后请用 /ftyupater reload 重载。");
+            return;
+        }
+        ServerConfigSnapshot before = activeConfig;
+        ServerConfigSnapshot after;
+        try {
+            after = ServerConfigSnapshot.capture();
+        } catch (RuntimeException e) {
+            FTYUpater.LOGGER.warn("FTYUpater 配置文件变化后读取失败，保持原样: {}", e.toString());
+            return;
+        }
+        if (before != null && before.sameAs(after)) {
+            return;
+        }
+        java.util.List<String> changes = after.differences(before);
+        FTYUpater.LOGGER.info("FTYUpater 检测到配置文件变化，正在重建同步服务：{}", String.join("；", changes));
+        reloadAsync(report -> {
+            if (report.ok()) {
+                FTYUpater.LOGGER.info("FTYUpater 同步服务已按新配置重建：{}", report.oneLine());
+            } else {
+                FTYUpater.LOGGER.warn("FTYUpater 按新配置重建失败：{}", report.error());
+            }
+        });
+    }
+
+    /** 最近一次启动失败的原因；没有失败时是空串。 */
+    public static String lastFailure() {
+        return lastFailure;
+    }
+
     private static long elapsedMs(long startedAtNanos) {
         return (System.nanoTime() - startedAtNanos) / 1_000_000L;
     }
@@ -255,6 +412,7 @@ public final class ServerSyncRuntime {
 
     public static synchronized void stop() {
         running = false;
+        serverActive = false;
         com.ftysync.client.SyncAdvert.clear();
         if (publishExecutor != null) {
             publishExecutor.shutdownNow();
@@ -267,33 +425,42 @@ public final class ServerSyncRuntime {
         saveHashCache();
         hashCache = null;
         publisher = null;
+        activeConfig = null;
     }
 
     public static boolean isRunning() {
         return running;
     }
 
-    /** 当前监听地址（0.0.0.0 显示为 127.0.0.1），未启动时返回占位文本。 */
+    /**
+     * 当前监听地址（0.0.0.0 显示为 127.0.0.1），未启动时返回占位文本。
+     *
+     * <p>IPv6 地址必须加方括号再拼进 URL，否则 {@code http://::1:8081} 里的
+     * {@code URI.getHost()} 会是 null——不会抛异常，但后续每个请求都莫名其妙地失败。</p>
+     */
     public static String httpUrl() {
         HttpSyncServer current = http;
         if (current == null) {
             return "(未启动)";
         }
-        String bind = ModConfig.SERVER.bindAddress.get();
-        if (bind == null || bind.isBlank() || "0.0.0.0".equals(bind)) {
+        String bind = Addresses.stripBrackets(ModConfig.SERVER.bindAddress.get());
+        if (bind == null || bind.isBlank() || "0.0.0.0".equals(bind) || "::".equals(bind)) {
             bind = "127.0.0.1";
         }
-        return "http://" + bind + ":" + current.port() + "/api/v1";
+        return Addresses.baseUrl(bind, current.port()) + "/api/v1";
     }
 
     /** 给 {@code /ftyupater status} 用的一句话现状。 */
     public static String statusLine() {
         if (!running) {
-            return "同步服务未运行（server.enabled=false 或启动失败，详见服务器日志）。";
+            String reason = lastFailure.isEmpty() ? "" : "\n  · 上次启动失败：" + lastFailure;
+            return "同步服务未运行（server.enabled=false 或启动失败，详见服务器日志）。" + reason
+                    + "\n  · 改完配置后可用 /ftyupater reload 重试";
         }
         String publishing = isPublishing() ? "（正在发布中）" : "";
         return "同步服务运行中" + publishing + "：" + httpUrl()
                 + "\n  · 发布由 /ftyupater publish 手动触发"
+                + "\n  · 改完配置用 /ftyupater reload 生效，不必重启服务器"
                 + "\n  · 状态目录：" + storeDir;
     }
 

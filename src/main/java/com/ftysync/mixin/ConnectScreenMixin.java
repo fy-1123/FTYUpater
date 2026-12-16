@@ -34,7 +34,21 @@ public abstract class ConnectScreenMixin {
         if (!ModConfig.CLIENT.enabled.get() || !ModConfig.CLIENT.joinCheckEnabled.get()) {
             return;
         }
-        ci.cancel();
-        mc.setScreen(new JoinCheckScreen(parent, data, address));
+        // 地址或服务器信息缺一个就别拦。原版 startConnecting 拿到 null 会 NPE，
+        // 但那是原版自己的路径；我们插一手再把它传回去，崩溃就变成「模组搞坏的」了。
+        // 更糟的是 ci.cancel() 已经生效、原版连接被取消，玩家连补救的机会都没有。
+        if (address == null || data == null) {
+            return;
+        }
+        try {
+            JoinCheckScreen screen = new JoinCheckScreen(parent, data, address);
+            ci.cancel();
+            mc.setScreen(screen);
+        } catch (Throwable t) {
+            // 构造界面本身出问题（资源缺失、LinkageError 之类）时绝不能崩游戏：
+            // 放行原版连接，让玩家至少能进服，只是这一轮没有模组检查。
+            com.ftysync.FTYUpater.LOGGER.warn(
+                    "FTYUpater 无法打开进服检查界面，直接放行原版连接: {}", t.toString());
+        }
     }
 }

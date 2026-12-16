@@ -40,6 +40,9 @@ public final class FTYUpaterCommands {
         root.then(Commands.literal("status")
                 .executes(context -> status(context.getSource())));
 
+        root.then(Commands.literal("reload")
+                .executes(context -> reload(context.getSource())));
+
         dispatcher.register(root);
     }
 
@@ -47,7 +50,8 @@ public final class FTYUpaterCommands {
         return Component.literal(
                 "FTYUpater 同步管理\n"
                         + "  /ftyupater publish —— 扫描 mods/ 与 clientpack/ 并立即发布新内容\n"
-                        + "  /ftyupater status  —— 查看同步服务是否在跑");
+                        + "  /ftyupater status  —— 查看同步服务是否在跑\n"
+                        + "  /ftyupater reload  —— 按新配置重建同步服务，不必重启服务器");
     }
 
     /**
@@ -89,6 +93,36 @@ public final class FTYUpaterCommands {
 
     private static int status(CommandSourceStack source) {
         source.sendSuccess(() -> Component.literal(ServerSyncRuntime.statusLine()), false);
+        return 1;
+    }
+
+    /**
+     * 按新配置重建同步服务。
+     *
+     * <p>改 {@code httpPort} / {@code bindAddress} / {@code clientpackFolder} 这类键之后，
+     * 光让 Forge 重新读值没有用——HTTP 监听、扫描器、发布器都是启动时按当时的配置建出来的
+     * 对象，必须整段重建。以前只能重启服务器，这对一个跑着几十人的整合包服来说太重了。</p>
+     *
+     * <p>重建会短暂断开同步服务（客户端那一瞬间连不上，但不会掉线，同步本来也只在进服时用），
+     * 所以配置没变时直接跳过，不做无意义的断连。</p>
+     */
+    private static int reload(CommandSourceStack source) {
+        source.sendSuccess(() -> Component.literal("正在按新配置重建同步服务…"), false);
+        MinecraftServer server = source.getServer();
+        String name = source.getTextName();
+        ServerSyncRuntime.reloadAsync(report -> server.execute(() -> {
+            Component message = Component.literal(report.describe());
+            for (var player : server.getPlayerList().getPlayers()) {
+                if (player.hasPermissions(PERMISSION_ADMIN)) {
+                    player.sendSystemMessage(message);
+                }
+            }
+            if (report.ok()) {
+                FTYUpater.LOGGER.info("FTYUpater 配置已重载（由 {} 触发）：{}", name, report.oneLine());
+            } else {
+                FTYUpater.LOGGER.warn("FTYUpater 配置重载失败（由 {} 触发）: {}", name, report.error());
+            }
+        }));
         return 1;
     }
 }

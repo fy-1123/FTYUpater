@@ -34,11 +34,19 @@ public final class JoinProbe {
     }
 
     public static void start(ServerData serverData, Callback callback) {
-        if (serverData == null || serverData.ip == null) {
+        if (serverData == null || serverData.ip == null || serverData.ip.isBlank()) {
             callback.completed(JoinDecision.ProbeOutcome.fromMarker(null));
             return;
         }
         ServerAddress address = ServerAddress.parseString(serverData.ip);
+        // parseString 对畸形串不抛异常，而是返回 INVALID（主机名硬编码成 "server.invalid"）。
+        // 不判这一条，就会拿着这个假域名去解析——DNS 查不到才失败，白等几秒，
+        // 日志里还多一条看不懂的 "Failed to parse URL"。
+        if (!ServerAddress.isValidAddress(serverData.ip)) {
+            LOGGER.warn("FTYUpater 无法解析服务器地址 {}，跳过模组检查", serverData.ip);
+            callback.completed(JoinDecision.ProbeOutcome.fromMarker(null));
+            return;
+        }
         StatusPinger pinger;
         try {
             pinger = new StatusPinger(address.getHost(), address.getPort());

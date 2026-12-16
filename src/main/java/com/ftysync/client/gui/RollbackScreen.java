@@ -288,7 +288,9 @@ public final class RollbackScreen extends Screen {
     }
 
     private void closeToParent() {
-        minecraft.setScreen(parent);
+        // setScreen(null) 本身不会崩（Minecraft 会自己换成标题画面），但那样玩家会以为
+        // 自己按错了键、被踢回主菜单。显式给一个标题画面，语义更清楚。
+        minecraft.setScreen(parent == null ? new net.minecraft.client.gui.screens.TitleScreen() : parent);
     }
 
     @Override

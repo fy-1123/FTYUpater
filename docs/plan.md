@@ -59,7 +59,7 @@
 - [ ] `server/SyncAdvertise`：**延后到 M4**（原因：v1 的 Forge `SimpleChannel` 协议版本是 int，放不了字符串；改用 `IExtensionPoint.DisplayTest` 的 suppliedVersion 携带 `v2|<baseUrl>`，需在 M4 实测）
 - [x] 服务端配置：`enabled`、`httpPort`、`bindAddress`、`clientpackFolder`、`retainGenerations`、`publishOnStartup`、`blacklist`、`packId`（v1 的 `publicSyncUrl`/`advertiseSyncSource` 暂时保留键但 v2 未使用，M6 清理）
 - [x] 内容更新触发（2026-12-08 改）：**只由管理员指令 `/ftyupater publish` 手动触发**，不再周期扫描；`publishOnStartup` 默认 `false`，连启动时也不扫。内容哈希不变则不开新代际
-- [x] Forge 接线：`FTYUpater` 在 `ServerStartingEvent` 启动 `ServerSyncRuntime`、`ServerStoppingEvent` 停止；配置修改需重启（去掉了 v1 的 tick 热重载）
+- [x] Forge 接线：`FTYUpater` 在 `ServerStartingEvent` 启动 `ServerSyncRuntime`、`ServerStoppingEvent` 停止；配置修改由 `/ftyupater reload` 或存盘触发 `ModConfigEvent.Reloading` 显式重载（2.1.2 起；v1 的每 tick 热重载已删除，只重建「真的需要重建」的运行时）
 
 验收（2026-10-21 全部实测通过）：
 
