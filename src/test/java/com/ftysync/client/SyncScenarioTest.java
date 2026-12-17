@@ -261,9 +261,64 @@ class SyncScenarioTest {
         assertTrue(diffOf(fetch()).isInSync());
     }
 
-    // ---------- 6. 可选模组 opt-out ----------
+    @Test
+    @DisplayName("多余 jar 玩家说了「我不要」：留在本地、不进回收站、也不拦进服")
+    void optedOutExtraJarIsKeptInPlace() throws Exception {
+        serverFile("mods/a.jar", "MOD-A");
+        publish();
+        syncNow();
+
+        write(clientDir, "mods/random-thing.jar", "USER-EXTRA");
+
+        LocalState state = stateStore().load();
+        state.setOptOut(Set.of("mods/random-thing.jar"));
+        stateStore().save(state);
+
+        PackManifest manifest = fetch();
+        DiffResult diff = diffOf(manifest);
+        assertEquals(1, diff.count(SyncAction.Action.KEEP_LOCAL), diff.actions()::toString);
+        assertEquals(0, diff.count(SyncAction.Action.DELETE));
+        assertFalse(diff.blocksJoin(), "玩家说了不要清理，就不该拦着进服");
+        assertTrue(diff.isInSync(), diff.actions()::toString);
+
+        SyncEngine.SyncReport report = apply(manifest, diff);
+        assertTrue(report.ok(), report.errors()::toString);
+        assertTrue(report.deleted().isEmpty(), "说了不要清理，就不该删任何东西");
+        assertTrue(Files.exists(clientDir.resolve("mods/random-thing.jar")),
+                "文件应该还在原处");
+    }
 
     @Test
+    @DisplayName("说了「我不要」之后反悔：再同步一次就会照常清理")
+    void optedOutExtraJarCanBeUndone() throws Exception {
+        serverFile("mods/a.jar", "MOD-A");
+        publish();
+        syncNow();
+
+        write(clientDir, "mods/random-thing.jar", "USER-EXTRA");
+        LocalState state = stateStore().load();
+        state.setOptOut(Set.of("mods/random-thing.jar"));
+        stateStore().save(state);
+        apply(fetch(), diffOf(fetch()));
+        assertTrue(Files.exists(clientDir.resolve("mods/random-thing.jar")));
+
+        // 把 opt-out 撤掉，等价于点「恢复」
+        state = stateStore().load();
+        state.setOptOut(Set.of());
+        stateStore().save(state);
+
+        PackManifest manifest = fetch();
+        DiffResult diff = diffOf(manifest);
+        assertEquals(1, diff.count(SyncAction.Action.DELETE), diff.actions()::toString);
+        assertTrue(diff.blocksJoin());
+
+        SyncEngine.SyncReport report = apply(manifest, diff);
+        assertTrue(report.ok(), report.errors()::toString);
+        assertFalse(Files.exists(clientDir.resolve("mods/random-thing.jar")),
+                "恢复之后应该重新被清理掉");
+    }
+
+    // ---------- 6. 可选模组 opt-out ----------    @Test
     @DisplayName("玩家选了「我不要」的可选模组：不下发、不报错、也不拦进服")
     void optedOutOptionalIsSkippedAndDoesNotBlock() throws Exception {
         serverFile("mods/a.jar", "MOD-A");

@@ -260,4 +260,21 @@
   - 重建时 HTTP 监听会短暂断开（毫秒级），正在下载的客户端会重试。
   - `bindAddress` 写错时日志会明确说「无法解析监听地址 X」或「本机没有地址 X」，而不是只打一句「启动失败」。
   - 裸 IPv6 加端口的写法（`http://::1:8081`）现在会被拒绝，服主必须补上方括号。这是有意的取舍：能自动判出来的（漏 `http://`、`http://::1` 这种明显是地址的）都自动修，判不出来的一律要求写清楚。
-  - 单测新增 37 项（`Addresses` 12 / `BindFailure` 9 / `ReloadReport` 8 / `ServerConfigSnapshot` 8），全量 **379 方法 / 378 过 / 1 skip / 42 XML**。
+  - 单测新增 37 项（`Addresses` 12 / `BindFailure` 9 / `ReloadReport` 8 / `ServerConfigSnapshot` 8），全量 **379 方法 / 378 过 / 1 skip / 42 XML**（ADR-026 之后为 384 / 383 / 1）。
+
+## ADR-026 多余清理也给玩家一个「我不要」：KEEP_LOCAL 而不是 KEEP
+
+- 状态：已采纳（2026-12-17，v2.1.3，用户要求「给多余清理也加个我不要」）
+- 背景：清单外文件原本一律 `DELETE` 并拦进服。玩家有时候确实想留着某个服务器没装的东西（自己的小工具、还没删干净的旧模组），但界面上只有「一键同步」一条路——要么删，要么进不去。可选模组早就有「我不要」，多余清理这边没有。
+- 决策：
+  1. 新增 `SyncAction.Action.KEEP_LOCAL`。`DiffEngine` 的镜像清理段从两分支改三分支：`protectedSet` → `KEEP`；`optedOut` → `KEEP_LOCAL`；否则 `DELETE`。
+  2. **`KEEP_LOCAL` 刻意不退化成 `KEEP`。** `KEEP` 是「本地与清单一致，无需动作」，在界面上被 `rows()` 过滤掉了。如果玩家一说「不要」就把它变成 `KEEP`，那一行会立刻从列表里消失——再想点「恢复」就永远找不到入口了。所以保留一条可见动作。
+  3. `DiffResult.isInSync()` 的白名单加上它；`blocksJoin()` 放行它。理由与 ADR-004 同：玩家明确表达了「这个文件我要留着」，再拦住他进服等于把刚给出去的选择权收回去。
+  4. 与可选模组共用同一个 `state.optOut` 集合。两处表达的是同一件事——「这个路径我要自己管」——分成两个集合只会让「恢复」逻辑分叉，也让 `state.json` 多一个需要迁移的字段。
+  5. 界面 `Row` 增加 `toggleable` 字段与 `defaultToggleable(kind, role)`，判定依据从「角色是可选」改成「这个动作可以被否决」（`role == OPTIONAL || kind == DELETE || kind == KEEP_LOCAL`）。
+  6. `ApplyService` 不用改：它的 `switch` 只处理 `INSTALL_*` / `UPDATE` / `DELETE`，其余落 `default`，`KEEP_LOCAL` 天然不落盘。
+- 理由：给玩家的否决权应当对称。既然「不装某个可选模组」可以，「不删某个多余文件」也该可以；而且这两件事在数据模型上本来就是同一维度（按 path 的 opt-out），拆开反而是多余的分叉。
+- 后果：
+  - 玩家说「我不要」之后，该文件与服务器的差异永久存在，但只要他不点「恢复」，就不会被拦进服。这是有意的——服务器不该替玩家决定他磁盘上该有什么。
+  - `KEEP_LOCAL` 行会一直留在列表里（标「已选择保留」），直到玩家点「恢复」或那个文件被他自己删掉。这是「可撤销」的代价，也是它的意义。
+  - 单测新增 4 项（`DiffEngineTest`：保留不拦进服、保留仍可见、opt-out 不保护必需件更新、opt-out 不把清单内条目变成 KEEP_LOCAL）+ 端到端 2 项（`SyncScenarioTest`：保留、反悔）。全量 **384 方法 / 383 过 / 1 skip / 42 XML**。

@@ -1,6 +1,6 @@
 # HANDOVER.md — 交接快照
 
-> 更新时间：2026-12-16（**v2.1.2**：配置改由 `/ftyupater reload` 显式重载 + 地址健壮性——新增 `core/Addresses`/`BindFailure`/`ReloadReport`/`ServerConfigSnapshot`，IPv6 一律带方括号再拼 URL、分不清的裸 IPv6 拒绝而非猜、监听失败按「端口占用/地址不属于本机/解析不了/权限」分类报错；测试 379 项、jar 297,946 字节。此前 2026-12-08 v2.1.1 取消周期自动扫描、发布改由 `/ftyupater publish` 手动触发；2026-11-13 v2.1.0 小文件打包 bundle 落地）
+> 更新时间：2026-12-17（**v2.1.3**：多余清理也能点「我不要」——新增 `SyncAction.Action.KEEP_LOCAL`，清单外文件可保留、不拦进服、界面留有入口可撤销；此前 2026-12-16 v2.1.2 配置改由 `/ftyupater reload` 显式重载 + 地址健壮性——新增 `core/Addresses`/`BindFailure`/`ReloadReport`/`ServerConfigSnapshot`，IPv6 一律带方括号再拼 URL、分不清的裸 IPv6 拒绝而非猜、监听失败按「端口占用/地址不属于本机/解析不了/权限」分类报错；测试 384 项。此前 2026-12-08 v2.1.1 取消周期自动扫描、发布改由 `/ftyupater publish` 手动触发；2026-11-13 v2.1.0 小文件打包 bundle 落地）
 > 更新人：AI 协作者
 > 读者：下一位接手本项目的人 / AI。开工前请先读 `agent.md` 第 2 节。
 
@@ -8,13 +8,13 @@
 
 ## 1. 一句话现状
 
-**M1–M6 全部实现完毕，2026-11-13 进入 v2.1.0（小文件打包 + 性能优化 + 自举），2026-12-08 v2.1.1 把发布改成手动触发，2026-12-16 v2.1.2 补上配置热重载与地址健壮性。M5（版本回退 + ApplyHelper）与 M6（回收站还原 + v1 迁移 + E2E 清单）于 2026-11-08 完成。所有逻辑都有纯 JVM 单测覆盖；所有需要鼠标点击的界面流程仍「未在真机验证」（用户 2026-11-07 明确要求不上真机），清单在 `docs/testing.md`。**
+**M1–M6 全部实现完毕，2026-11-13 进入 v2.1.0（小文件打包 + 性能优化 + 自举），2026-12-08 v2.1.1 把发布改成手动触发，2026-12-16 v2.1.2 补上配置热重载与地址健壮性，2026-12-17 v2.1.3 让多余清理也能「我不要」。M5（版本回退 + ApplyHelper）与 M6（回收站还原 + v1 迁移 + E2E 清单）于 2026-11-08 完成。所有逻辑都有纯 JVM 单测覆盖；所有需要鼠标点击的界面流程仍「未在真机验证」（用户 2026-11-07 明确要求不上真机），清单在 `docs/testing.md`。**
 
-- 测试：`.\gradlew.bat test --offline` → **379 个测试方法 / 378 PASSED / 0 FAILED / 1 SKIPPED**（skip 的是 `LiveSyncIT`，需要 dev 服务器在跑）。数字以 `build/test-results/test/*.xml` 求和为准（2026-12-16 实测：42 个 XML，`tests 379, failures 0, skipped 1`）。
+- 测试：`.\gradlew.bat test --offline` → **384 个测试方法 / 383 PASSED / 0 FAILED / 1 SKIPPED**（skip 的是 `LiveSyncIT`，需要 dev 服务器在跑）。数字以 `build/test-results/test/*.xml` 求和为准（2026-12-17 实测：42 个 XML，`tests 384, failures 0, skipped 1`）。
 - 编译：`compileJava --offline` → SUCCESS（4 条 `[removal]` 警告：`FTYUpater.java:20/22/25` 的 `ModLoadingContext.get()` 与 `:30` 的 `FMLJavaModLoadingContext.get()`）。
-- 打包：`build --offline` → SUCCESS，产物 **`build/libs/FTYUpater-2.1.2.jar`**（297,946 字节，含 `ftyupater.mixins.json` + `ftyupater.refmap.json` + `helper/*` + `RollbackScreen` + `TrashScreen` + `HashCache` + `ModBootstrap` + `ModArtifact` + `BundleFormat`/`BundlePlan`/`BundleRef` + `Addresses`/`BindFailure`/`ReloadReport`/`ServerConfigSnapshot` + `FTYUpater$ConfigReloadListener`；jar 内 `mods.toml` 的 `version="2.1.2"` 由 `gradle.properties` 注入，`processResources` 已把 `mod_version` 声明成 `inputs.property`，否则改版本号后该任务仍 UP-TO-DATE）。v1 旧 jar 已移入 `.trash-v1-20261106/`。
+- 打包：`build --offline` → SUCCESS，产物 **`build/libs/FTYUpater-2.1.3.jar`**（298,298 字节，含 `ftyupater.mixins.json` + `ftyupater.refmap.json` + `helper/*` + `RollbackScreen` + `TrashScreen` + `HashCache` + `ModBootstrap` + `ModArtifact` + `BundleFormat`/`BundlePlan`/`BundleRef` + `Addresses`/`BindFailure`/`ReloadReport`/`ServerConfigSnapshot` + `FTYUpater$ConfigReloadListener`；jar 内 `mods.toml` 的 `version="2.1.3"` 由 `gradle.properties` 注入，`processResources` 已把 `mod_version` 声明成 `inputs.property`，否则改版本号后该任务仍 UP-TO-DATE）。v1 旧 jar 已移入 `.trash-v1-20261106/`。
 - **主菜单按钮已移除**：`client/ClientEvents.java`（唯一出处）已删除，`ModConfig.CLIENT.autoCheckOnMainMenu` 一并删除。启动游戏不再发任何同步网络请求，同步只发生在进服时。
-- **界面已重写**：`client/gui/JoinCheckScreen.java` 改用原版 `ObjectSelectionList`，全部纵向坐标由 `client/gui/CheckLayout.java` 现算（按钮贴底、列表吃中间），`CheckLayoutTest` 在 160~3840 宽 × 40~2160 高逐像素断言「文字/列表/按钮三者不重叠」；可选模组行自带「我不要 / 恢复」按钮。
+- **界面已重写**：`client/gui/JoinCheckScreen.java` 改用原版 `ObjectSelectionList`，全部纵向坐标由 `client/gui/CheckLayout.java` 现算（按钮贴底、列表吃中间），`CheckLayoutTest` 在 160~3840 宽 × 40~2160 高逐像素断言「文字/列表/按钮三者不重叠」；可选模组行与多余清理行都自带「我不要 / 恢复」按钮（前者是 `OPT_OUT`，后者是 `KEEP_LOCAL`，共用同一个 `state.json` 的 `optOut` 集合）。
 - **GUI 点击验收仍未完成**：布局的「不重叠」已由 `CheckLayoutTest` 在数学层面保证，但「进服 → 点一键同步 → 重启 → 进服」这条完整点击流程还没人跑过。用户 2026-11-07 明确要求不上真机测试，因此这一项保持「未验证」，不谎报。全部 14 节手工验收项见 `docs/testing.md`（每项都是未勾选状态）。
 - **已知缺口**：无功能性缺口。剩下的全是「需要真机点一遍」的验证项。
 - 历史事故：2026-10-21 两次文档被 PowerShell 回写破坏/覆盖（UTF-8 损坏与 M4 状态误报），均已按 DSH 会话记录原文恢复/更正；纪律见 ADR-013、ADR-017。
@@ -48,6 +48,10 @@ src/main/java/com/ftysync/
     BundleFormat（2026-11-13：小文件归档格式，魔数 FTYB1）
     BundlePlan（2026-11-13：两端共用的打包分组规则）
     BundleRef（2026-11-13：清单里的 bundles 条目）
+    Addresses（2026-12-16：地址/URL 唯一规整入口，IPv6 加方括号）
+    BindFailure（2026-12-16：监听失败分类 + 修法提示）
+    ReloadReport（2026-12-16：热重载结果文案）
+    ServerConfigSnapshot（2026-12-16：重建运行时的配置快照比对）
   server/（M2）
     ScannedFile, ContentScanner, ContentStore, GenerationJournal,
     GenerationStore, PackPublisher, SyncPackRepository,
@@ -132,7 +136,7 @@ Forge 不会因此报错，只是忽略。
 数据目录（游戏目录下 `ftyupater/`，实现见 `client/SyncPaths`）：
 
 ```
-state.json              已安装条目 sha/size、generation、opt-out/ignore
+state.json              已安装条目 sha/size、generation、opt-out/ignore（opt-out 同时覆盖「可选模组不要」与「多余文件不要清理」）
 servers.json            服务器地址 → 同步源（ServerSourceCache）
 staging/<generation>/   下载暂存（.part → 校验 SHA256 → 复制到目标）
 pending/pending.json    被锁定、需重启后应用的操作（PendingQueue）
@@ -188,7 +192,7 @@ M5/M6 的功能任务已全部完成。若要继续，候选方向：
 ## 6. 如何验证 / 如何继续
 
 - 读文档：`agent.md` → `HANDOVER.md` → `docs/status-matrix.md` → `docs/plan.md` → `docs/testing.md`。
-- 只验证逻辑：`.\gradlew.bat test --offline`（约 1.5 分钟；当前 **379 个方法 / 378 过 / 1 skip**；skip 的是 `LiveSyncIT`，因为要 dev 服务器在跑）。
+- 只验证逻辑：`.\gradlew.bat test --offline`（约 1.5 分钟；当前 **384 个方法 / 383 过 / 1 skip**；skip 的是 `LiveSyncIT`，因为要 dev 服务器在跑）。
 - 只改打包 bundle：`.\gradlew.bat test --offline --tests "com.ftysync.core.BundleFormatTest" --tests "com.ftysync.core.BundlePlanTest" --tests "com.ftysync.core.PackManifestBundleTest" --tests "com.ftysync.client.BundleSyncTest"`（46 项，纯 JVM，含端到端拆包与三条退回保险）。
 - 只改界面布局：`.\gradlew.bat test --offline --tests "com.ftysync.client.gui.CheckLayoutTest"`（5 项，纯整数运算，不依赖 Minecraft）。
 - 只改 helper：`.\gradlew.bat test --offline --tests "com.ftysync.helper.*"`（36 项）。
@@ -197,7 +201,7 @@ M5/M6 的功能任务已全部完成。若要继续，候选方向：
 - 只改客户端代码：`.\gradlew.bat test --offline --tests "com.ftysync.client.*"`。
 - 各种同步场景：`.\gradlew.bat test --offline --tests "com.ftysync.client.SyncScenarioTest"`（13 项，纯 JVM：进程内 `HttpSyncServer` + 临时游戏目录，不启动游戏）。覆盖表见 `docs/status-matrix.md` §G。
 - 编译检查：`.\gradlew.bat compileJava --offline`（40 秒~2 分 40 秒，取决于是否触发 APT 与 downloadMcpConfig）。
-- 打包：`.\gradlew.bat build --offline`（约 1.5 分钟；2026-12-16 实测产物 297,946 字节）。
+- 打包：`.\gradlew.bat build --offline`（约 1.5 分钟；2026-12-17 实测产物 298,298 字节）。
 - **所有 gradle 调用走 `mc_gradle` 工具**（ADR-021）：bash 跑 `.bat` 会挂起，pwsh 直跑会把输出缓冲到进程结束。
 - **用户明确要求不上真机测试**（2026-11-07）：不跑 `runClient` / `runServer` 做 GUI 验收；界面外观目前是「逻辑已验证、外观未验证」。
 - **不要用 PowerShell `Get-Content|Set-Content` 回写源码/文档**（BOM 与 ANSI 都会坏事）。
@@ -217,6 +221,7 @@ M5/M6 的功能任务已全部完成。若要继续，候选方向：
 | M5 版本回退 + ApplyHelper | ✅ 逻辑 / ⚠️ 点击流程 | 新增 `helper/`（4 类，独立 JVM）+ `RollbackPlanner/Service/Detect` + `gui/RollbackScreen` + `PendingNotice`/`ClientStartup`/`HelperLauncher`/`ServerGeneration`；`LocalState.previousGeneration` + `advanceGeneration`；单测 63 项（含 helper 36） |
 | M6 打磨/迁移/打包 | ✅ 逻辑 / ⚠️ 点击流程 | `TrashBrowser` + `gui/TrashScreen` + `V1Migration` + `docs/testing.md`（14 节手工清单）；单测 23 项 |
 | 性能优化 + 自举（2026-11-13） | ✅ 逻辑 | `SyncEngine.CONCURRENCY` 4→16（实测 3.7 倍）+ `core/HashCache`（mtime+size 缓存，接入服务端与客户端）；`server/ModArtifact` + `GET /api/v1/mod` + `client/ModBootstrap`（版本不一致先换模组再同步）；单测 38 项（HashCache 14 / ModBootstrap 20 / HttpSyncServer +4） |
+| v2.1.3 多余清理也能「我不要」（2026-12-17） | ✅ 逻辑 | 用户要求「给多余清理也加个我不要」。新增 `SyncAction.Action.KEEP_LOCAL`；`DiffEngine` 的镜像清理段两分支改三分支（`protectedSet`→`KEEP`、`optedOut`→`KEEP_LOCAL`、否则 `DELETE`）。**刻意不退化成 `KEEP`**：`KEEP` 会被 `rows()` 过滤掉，一说「不要」那行就消失，再想点「恢复」永远找不到入口。`DiffResult.isInSync()` 白名单加它、`blocksJoin()` 放行它（与 ADR-004 同理：玩家明确说要留着，再拦进服等于收回选择权）。与可选模组共用同一个 `state.optOut` 集合——两处表达的是同一件事「这个路径我要自己管」。界面 `Row` 增加 `toggleable` 字段与 `defaultToggleable(kind, role)`，判定从「角色是可选」改成「这个动作可以被否决」；`kindOf`/`rank` 同步。`ApplyService` 不用改（`default` 分支天然跳过）。单测 4 项（`DiffEngineTest`）+ 端到端 2 项（`SyncScenarioTest` 保留/反悔）；全量 **384 方法 / 383 过 / 1 skip / 42 XML** |
 | v2.1.2 配置热重载 + 地址健壮性（2026-12-16） | ✅ 逻辑 | 用户要求「添加配置手动热重载，修复一下有时候ipv6或者不存在的地址还是什么什么会导致崩溃」。**热重载**：`/ftyupater reload`（权限 2）+ `ModConfigEvent.Reloading`（挂 MOD 总线，只处理 COMMON 的 `ftyupater-server.toml`）→ 同一入口 `ServerSyncRuntime.onServerConfigChanged()`；用 `core/ServerConfigSnapshot` 比对「当前运行时按哪份配置建的」，只有 `enabled`/`httpPort`/`bindAddress`/`clientpackFolder`/`advertiseSyncSource`/`publicSyncUrl` 变了才 `stop()+start()`，`blacklist`/`packId`/`retainGenerations` 留给下一次 publish。`serverActive` 挡住客户端加载 COMMON 配置时误起服务；`PUBLISHING` 为真时只记日志不打断发布。**地址**：新增 `core/Addresses`（`stripBrackets`/`hostForUrl`/`baseUrl`/`normalizeBaseUrl`），`HttpSyncServer` bind、`httpUrl()`、`SyncAdvert` 全走它；分不清的裸 IPv6（`http://::1:8081`）**拒绝而非猜**；`core/BindFailure` 把监听失败分 `PORT_IN_USE`/`CANNOT_ASSIGN`/`UNRESOLVED`/`PERMISSION`/`OTHER` 各给修法，`start()` 的 catch 放宽到 `IOException|RuntimeException` 并记 `lastFailure` 给 status 显示；`SyncAdvert.setSource` 改返回 boolean 且非法地址不再静默；`detectLocalUrl` 优先 IPv4、退化到非链路本地 IPv6；`ConnectScreenMixin` 在 address/data 为 null 时不拦截、构造界面用 `catch (Throwable)` 兜住并放行原版；`JoinProbe` 用 `ServerAddress.isValidAddress` 判畸形地址；`JoinCheckScreen.continueToServer` 补空值兜底；`RollbackScreen`/`TrashScreen` 的 `closeToParent` 补 parent 兜底。单测新增 37 项（Addresses 12 / BindFailure 9 / ReloadReport 8 / ServerConfigSnapshot 8）；全量 **379 方法 / 378 过 / 1 skip / 42 XML**；jar **297,946 字节**，`version="2.1.2"` |
 | v2.1.0 小文件打包 bundle（2026-11-13） | ✅ 逻辑 | `core/BundleFormat`（魔数 `FTYB1`，头不存 offset、内容确定）+ `core/BundlePlan`（≤256 KB、按 path 排序、8 MB 或 1000 成员切组、<2 成员丢弃）+ `core/BundleRef`；服务端 `PackPublisher.buildBundles` + `ContentStore.putBytes`；客户端 `SyncEngine.downloadBundles`/`unpackBundle`（拆包后再逐个校验 SHA256）。**`SCHEMA` 保持 2**，`bundles` 只是新增顶层字段 → 2.0.x 客户端忽略它照旧逐文件下载，同步后新模组落进 `mods/`，下次启动自动升级。三条退回保险（bundles 空 / 组数不符 / 成员数不符或下载失败）→ 整轮退回逐文件。同时把 `ModBootstrap.Plan.maySyncFiles()` 改为**永远 true**（原实现会把玩家挡在门外）。单测 46 项；全量 **336 方法 / 335 过 / 1 skip / 37 XML**；jar **275,325 字节**，`version="2.1.0"` |
 

@@ -20,7 +20,7 @@ public final class DiffEngine {
      * @param manifest        服务器清单
      * @param present         本地受管文件（path → 文件）；不含 .disabled 文件
      * @param manualDisabled  被玩家重命名为 .disabled 的清单路径
-     * @param optOut          玩家勾掉的可选路径
+     * @param optOut          玩家说了「我不要」的路径：可选条目不下载，清单外文件不清理
      * @param ignored         玩家标记忽略的路径
      * @param protectedPaths   受保护路径（如 FTYUpater 自身 jar），不参与清理
      * @param pendingTargets  已排队等待重启的目标（path → 目标 sha256）
@@ -92,6 +92,11 @@ public final class DiffEngine {
             }
             if (protectedSet.contains(file.path())) {
                 actions.add(new SyncAction(file.path(), SyncAction.Action.KEEP, file.sha256(), null, null));
+            } else if (optedOut.contains(file.path())) {
+                // 玩家点了「我不要」：这个文件留在本地，不删、也不拦进服。
+                // 仍然产出可见动作（而不是 KEEP），否则界面上一行都没有，
+                // 玩家再想恢复就找不到入口了。
+                actions.add(new SyncAction(file.path(), SyncAction.Action.KEEP_LOCAL, file.sha256(), null, null));
             } else {
                 actions.add(new SyncAction(file.path(), SyncAction.Action.DELETE, file.sha256(), null, null));
             }

@@ -16,6 +16,7 @@ import static com.ftysync.core.SyncAction.Action.IGNORED;
 import static com.ftysync.core.SyncAction.Action.INSTALL_OPTIONAL;
 import static com.ftysync.core.SyncAction.Action.INSTALL_REQUIRED;
 import static com.ftysync.core.SyncAction.Action.KEEP;
+import static com.ftysync.core.SyncAction.Action.KEEP_LOCAL;
 import static com.ftysync.core.SyncAction.Action.MANUAL_DISABLED;
 import static com.ftysync.core.SyncAction.Action.OPT_OUT;
 import static com.ftysync.core.SyncAction.Action.PENDING;
@@ -148,6 +149,50 @@ class DiffEngineTest {
         assertEquals(1, result.count(KEEP));
         assertEquals(0, result.count(DELETE));
         assertFalse(result.blocksJoin());
+    }
+
+    @Test
+    void optedOutExtraFileIsKeptLocallyAndDoesNotBlockJoin() {
+        DiffResult result = DiffEngine.diff(
+                manifest(), Map.of("mods/extra.jar", local("mods/extra.jar", SHA_LOCAL)),
+                Set.of(), Set.of("mods/extra.jar"), Set.of(), Set.of(), Map.of());
+        assertEquals(1, result.count(KEEP_LOCAL));
+        assertEquals(0, result.count(DELETE));
+        assertFalse(result.blocksJoin());
+        assertTrue(result.isInSync());
+    }
+
+    @Test
+    void optedOutExtraFileStaysVisibleSoTheChoiceCanBeUndone() {
+        DiffResult result = DiffEngine.diff(
+                manifest(), Map.of("mods/extra.jar", local("mods/extra.jar", SHA_LOCAL)),
+                Set.of(), Set.of("mods/extra.jar"), Set.of(), Set.of(), Map.of());
+        // 关键：不能退化成 KEEP —— 否则界面上一行都没有，玩家再想恢复清理就找不到入口了。
+        assertEquals(1, result.actions().size());
+        assertEquals("mods/extra.jar", result.of(KEEP_LOCAL).get(0).path());
+    }
+
+    @Test
+    void optOutDoesNotProtectRequiredFileFromUpdate() {
+        DiffResult result = DiffEngine.diff(
+                manifest(entry("mods/a.jar", SHA_REMOTE, REQUIRED)),
+                Map.of("mods/a.jar", local("mods/a.jar", SHA_LOCAL)),
+                Set.of(), Set.of("mods/a.jar"), Set.of(), Set.of(), Map.of());
+        assertEquals(1, result.count(UPDATE));
+        assertEquals(0, result.count(KEEP_LOCAL));
+        // opt-out 只管「可选装不装」和「多余删不删」，管不到必需件的更新——该拦还是拦。
+        assertTrue(result.blocksJoin());
+    }
+
+    @Test
+    void optOutOfManagedEntryDoesNotTurnItIntoKeptLocal() {
+        // 清单里的文件被 opt-out 只影响可选条目的安装，不会被当成「清单外多余文件」保留。
+        DiffResult result = DiffEngine.diff(
+                manifest(entry("clientpack/mods/opt.jar", SHA_REMOTE, OPTIONAL)),
+                Map.of("clientpack/mods/opt.jar", local("clientpack/mods/opt.jar", SHA_LOCAL)),
+                Set.of(), Set.of("clientpack/mods/opt.jar"), Set.of(), Set.of(), Map.of());
+        assertEquals(0, result.count(KEEP_LOCAL));
+        assertEquals(0, result.count(DELETE));
     }
 
     @Test

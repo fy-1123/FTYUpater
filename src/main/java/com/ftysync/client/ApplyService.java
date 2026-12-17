@@ -61,7 +61,8 @@ public final class ApplyService {
                             applyFile(generation, action, staged, now, pending, applied, failed, errors);
                     case DELETE -> applyDelete(path, trashTime, now, pending, deleted);
                     default -> {
-                        // KEEP / OPT_OUT / IGNORED / MANUAL_DISABLED / PENDING：不需要落盘
+                        // KEEP / OPT_OUT / IGNORED / KEEP_LOCAL / MANUAL_DISABLED / PENDING：
+                        // 都不需要落盘
                     }
                 }
             } catch (IOException | RuntimeException e) {

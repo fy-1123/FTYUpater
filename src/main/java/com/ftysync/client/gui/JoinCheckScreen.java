@@ -439,9 +439,10 @@ public final class JoinCheckScreen extends Screen {
             return rows;
         }
         for (SyncAction action : actions) {
-            boolean optional = action.role() == PackEntry.Role.OPTIONAL;
-            rows.add(new Row(font, action.path(), kindOf(action.action()), action.role(),
-                    optional && action.action() == SyncAction.Action.OPT_OUT));
+            // 两种行可以点「我不要」：可选条目（不要安装），以及多余文件（不要清理）
+            boolean saidNo = action.action() == SyncAction.Action.OPT_OUT
+                    || action.action() == SyncAction.Action.KEEP_LOCAL;
+            rows.add(new Row(font, action.path(), kindOf(action.action()), action.role(), saidNo));
         }
         return rows;
     }
@@ -452,7 +453,7 @@ public final class JoinCheckScreen extends Screen {
             case UPDATE -> 1;
             case MANUAL_DISABLED -> 2;
             case PENDING -> 3;
-            case DELETE -> 4;
+            case DELETE, KEEP_LOCAL -> 4;
             case INSTALL_OPTIONAL -> 5;
             case OPT_OUT -> 6;
             default -> 7;
@@ -465,6 +466,7 @@ public final class JoinCheckScreen extends Screen {
             case INSTALL_OPTIONAL -> Row.Kind.INSTALL_OPTIONAL;
             case UPDATE -> Row.Kind.UPDATE;
             case DELETE -> Row.Kind.DELETE;
+            case KEEP_LOCAL -> Row.Kind.KEEP_LOCAL;
             case PENDING -> Row.Kind.PENDING;
             case MANUAL_DISABLED -> Row.Kind.MANUAL_DISABLED;
             case OPT_OUT -> Row.Kind.OPT_OUT;
@@ -472,7 +474,12 @@ public final class JoinCheckScreen extends Screen {
         };
     }
 
-    /** 点「我不要 / 恢复」：翻转该可选路径的 opt-out 并写回 state.json。 */
+    /**
+     * 点「我不要 / 恢复」：翻转该路径的 opt-out 并写回 state.json。
+     *
+     * <p>同一个集合被两处消费：可选条目（不要安装）与多余文件（不要清理）。
+     * 用一个集合而不是两个，是因为它们表达的是同一件事——「这个路径我要自己管」。</p>
+     */
     private boolean toggleOptOut(Row row) {
         try {
             Path gameDir = FMLPaths.GAMEDIR.get();
@@ -646,7 +653,7 @@ public final class JoinCheckScreen extends Screen {
         }
     }
 
-    /** 一行差异。{@code Kind} 决定文案与颜色；可选条目右侧带「我不要 / 恢复」小按钮。 */
+    /** 一行差异。{@code Kind} 决定文案与颜色；可以否决的行右侧带「我不要 / 恢复」小按钮。 */
     private static final class Row extends ObjectSelectionList.Entry<Row> {
 
         enum Kind {
@@ -654,6 +661,7 @@ public final class JoinCheckScreen extends Screen {
             INSTALL_OPTIONAL("可选安装", 0x80D0FF),
             UPDATE("更新", 0xFFD070),
             DELETE("多余清理", 0xFF8080),
+            KEEP_LOCAL("已选择保留", 0x909090),
             PENDING("待重启生效", 0xFFE080),
             MANUAL_DISABLED("手工禁用", 0xFFE080),
             OPT_OUT("已选择不要", 0x909090),
@@ -672,6 +680,7 @@ public final class JoinCheckScreen extends Screen {
         private final String path;
         private final Kind kind;
         private final PackEntry.Role role;
+        private final boolean toggleable;
         private final boolean optedOut;
         private int toggleX;
         private int toggleY;
@@ -679,11 +688,23 @@ public final class JoinCheckScreen extends Screen {
         private int toggleH;
 
         Row(Font font, String path, Kind kind, PackEntry.Role role, boolean optedOut) {
+            this(font, path, kind, role, defaultToggleable(kind, role), optedOut);
+        }
+
+        Row(Font font, String path, Kind kind, PackEntry.Role role, boolean toggleable, boolean optedOut) {
             this.font = font;
             this.path = path;
             this.kind = kind;
             this.role = role;
+            this.toggleable = toggleable;
             this.optedOut = optedOut;
+        }
+
+        /** 老调用点（信息行、提示行）用这个：只有可选项与多余清理才可点。 */
+        private static boolean defaultToggleable(Kind kind, PackEntry.Role role) {
+            return role == PackEntry.Role.OPTIONAL
+                    || kind == Kind.DELETE
+                    || kind == Kind.KEEP_LOCAL;
         }
 
         String path() {
@@ -704,7 +725,7 @@ public final class JoinCheckScreen extends Screen {
             guiGraphics.drawString(this.font, tag, left, textY, kind.color, false);
             int tagWidth = this.font.width(tag) + 6;
 
-            boolean showToggle = role == PackEntry.Role.OPTIONAL;
+            boolean showToggle = toggleable;
             int reserved = showToggle ? TOGGLE_W + 8 : 0;
             int pathWidth = Math.max(10, width - tagWidth - reserved);
             String shown = path;

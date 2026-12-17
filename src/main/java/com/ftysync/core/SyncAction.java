@@ -27,6 +27,8 @@ public record SyncAction(String path, Action action, String fromSha256, String t
         UPDATE,
         /** 清单外文件，镜像清理（进回收站）。 */
         DELETE,
+        /** 清单外文件，但玩家选了「我不要清理」：留在本地，不删也不拦进服。 */
+        KEEP_LOCAL,
         /** 玩家勾掉的可选条目：完全排除，不计入统计。 */
         OPT_OUT,
         /** 玩家标记忽略的条目：完全排除，不计入统计。 */
